@@ -18,24 +18,45 @@
             <span v-for="tag in entry.tags" :key="tag">{{ tag }}</span>
           </div>
           <div class="hero-actions">
-            <a class="primary-button hover-lift" href="#overview">
+            <a
+              v-if="entry.action"
+              class="primary-button hover-lift"
+              :href="entry.action.href"
+              :target="entry.action.newTab ? '_blank' : undefined"
+              :rel="entry.action.newTab ? 'noreferrer' : undefined"
+            >
+              {{ entry.action.label }} <span aria-hidden="true">↗</span>
+            </a>
+            <a v-else class="primary-button hover-lift" href="#overview">
               开始阅读 <span class="button-arrow" aria-hidden="true">↓</span>
             </a>
-            <RouterLink class="text-link" :to="{ path: '/', hash: '#archive' }">
+            <a v-if="entry.action" class="text-link" href="#overview">
+              阅读档案 <span aria-hidden="true">↓</span>
+            </a>
+            <RouterLink v-else class="text-link" :to="{ path: '/', hash: '#archive' }">
               更多收藏 <span aria-hidden="true">→</span>
             </RouterLink>
           </div>
+          <p v-if="entry.action?.hint" class="hero-action-note">{{ entry.action.hint }}</p>
         </div>
 
-        <!-- 纯 CSS 的夜色视觉：不依赖游戏截图，避免档案页额外引入大图。 -->
+        <!-- 档案主视觉由数据选择样式；没有配置时沿用永夜的夜色版。 -->
         <div class="hero-visual" aria-hidden="true">
-          <div class="night-sky">
+          <div v-if="entry.visual?.variant === 'toybox'" class="toy-art">
+            <span class="toy-word">{{ entry.visual.word }}</span>
+            <span class="toy-orb toy-orb--particles"></span>
+            <span class="toy-orb toy-orb--life"></span>
+            <span class="toy-orb toy-orb--synth"></span>
+          </div>
+          <div v-else class="night-sky">
             <span class="night-word">NO<br />DAWN</span>
             <span class="night-horizon"></span>
             <span class="night-glow"></span>
             <span class="night-light"></span>
           </div>
-          <p class="night-caption">{{ entry.subtitle }} / GODOT 4.7.2</p>
+          <p class="night-caption">
+            {{ entry.visual?.caption ?? `${entry.subtitle} / GODOT 4.7.2` }}
+          </p>
         </div>
       </div>
 
@@ -137,9 +158,27 @@
             <p class="section-number">END / {{ entry.title }}</p>
             <p>档案会随版本继续补。想找别的收藏，回到 03 / ARCHIVE。</p>
           </div>
-          <RouterLink class="primary-button hover-lift" :to="{ path: '/', hash: '#archive' }">
-            返回收藏 <span aria-hidden="true">→</span>
-          </RouterLink>
+          <div class="archive-foot-actions">
+            <a
+              v-if="entry.action"
+              class="primary-button hover-lift"
+              :href="entry.action.href"
+              :target="entry.action.newTab ? '_blank' : undefined"
+              :rel="entry.action.newTab ? 'noreferrer' : undefined"
+            >
+              {{ entry.action.label }} <span aria-hidden="true">↗</span>
+            </a>
+            <RouterLink v-if="entry.action" class="text-link" :to="{ path: '/', hash: '#archive' }">
+              返回收藏 <span aria-hidden="true">→</span>
+            </RouterLink>
+            <RouterLink
+              v-else
+              class="primary-button hover-lift"
+              :to="{ path: '/', hash: '#archive' }"
+            >
+              返回收藏 <span aria-hidden="true">→</span>
+            </RouterLink>
+          </div>
         </footer>
       </section>
     </div>
@@ -257,8 +296,9 @@ watch(
 
 .hero-copy h1 {
   margin: 12px 0 10px;
-  font-size: clamp(46px, 6.4vw, 82px);
-  line-height: 1.08;
+  /* 档案标题长短不一，上限收一点，避免「玩具箱 · Toybox」在左栏折成两行。 */
+  font-size: clamp(44px, 5.4vw, 70px);
+  line-height: 1.1;
 }
 
 .hero-subtitle {
@@ -295,6 +335,12 @@ watch(
   align-items: center;
   gap: 24px;
   margin-top: 32px;
+}
+
+.hero-action-note {
+  margin: 10px 0 0;
+  color: #71817d;
+  font: 11px var(--font-mono);
 }
 
 .hero-visual {
@@ -396,6 +442,89 @@ watch(
   color: #7f8f8a;
   font: 11px var(--font-mono);
   letter-spacing: 0.14em;
+}
+
+/* 玩具箱主视觉：三个发光球对应三个玩具，网格暗示同一块 canvas。 */
+.toy-art {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  min-height: 320px;
+  border: 1px solid #33413f;
+  border-radius: 4px;
+  background:
+    radial-gradient(70% 60% at 20% 22%, rgba(115, 209, 204, 0.22), transparent 62%),
+    radial-gradient(60% 60% at 82% 28%, rgba(230, 165, 200, 0.18), transparent 62%),
+    radial-gradient(80% 70% at 48% 112%, rgba(240, 202, 112, 0.2), transparent 64%), #0c1214;
+}
+
+.toy-art::before {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(157, 229, 170, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(157, 229, 170, 0.09) 1px, transparent 1px);
+  background-size: 38px 38px;
+  content: '';
+  opacity: 0.55;
+}
+
+.toy-word {
+  position: absolute;
+  top: 22px;
+  left: 22px;
+  z-index: 1;
+  color: #e7ece9;
+  font: 600 40px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  opacity: 0.07;
+}
+
+.toy-orb {
+  position: absolute;
+  z-index: 1;
+  border-radius: 50%;
+}
+
+.toy-orb--particles {
+  top: 38%;
+  left: 18%;
+  width: 112px;
+  height: 112px;
+  background: radial-gradient(circle at 34% 30%, #c6f5cf, #2d8f7c 58%, transparent 72%);
+  box-shadow: 0 0 70px rgba(157, 229, 170, 0.4);
+  animation: toy-float 9s ease-in-out infinite;
+}
+
+.toy-orb--life {
+  top: 20%;
+  right: 24%;
+  width: 66px;
+  height: 66px;
+  background: radial-gradient(circle at 34% 30%, #ffe3a6, #b08341 58%, transparent 72%);
+  box-shadow: 0 0 46px rgba(240, 202, 112, 0.36);
+  animation: toy-float 7s ease-in-out infinite reverse;
+}
+
+.toy-orb--synth {
+  right: 14%;
+  bottom: 18%;
+  width: 88px;
+  height: 88px;
+  background: radial-gradient(circle at 34% 30%, #ffd0e3, #9a5577 58%, transparent 72%);
+  box-shadow: 0 0 56px rgba(230, 165, 200, 0.36);
+  animation: toy-float 11s ease-in-out infinite;
+}
+
+@keyframes toy-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-10px);
+  }
 }
 
 @keyframes lantern-breathe {
@@ -709,6 +838,14 @@ watch(
   flex: 0 0 auto;
 }
 
+/* 有「开始玩」时页脚同时放主按钮和返回收藏的文字链接。 */
+.archive-foot-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 20px;
+}
+
 .archive-empty {
   min-height: 100vh;
   padding-top: 120px;
@@ -726,6 +863,10 @@ watch(
   }
 
   .night-sky {
+    min-height: 260px;
+  }
+
+  .toy-art {
     min-height: 260px;
   }
 
@@ -800,10 +941,15 @@ watch(
     align-items: flex-start;
     flex-direction: column;
   }
+
+  .archive-foot-actions {
+    flex-wrap: wrap;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .night-glow {
+  .night-glow,
+  .toy-orb {
     animation: none;
   }
 

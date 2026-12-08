@@ -1,11 +1,12 @@
 import { evernightArchive } from './archive/evernight'
+import { toyboxArchive } from './archive/toybox'
 
 /**
  * 归档卡片数据。
  * - 普通条目只有展示字段，卡片保持纯展示；
  * - 带 to 的条目会整块变成可点击链接，进入站内详情页；
  * - 带 href 的条目直接打开独立页面（例如构建好的单文件小游戏）；
- * - 游戏卡片复用档案里的 card 摘要，避免首页与详情页各写一套介绍。
+ * - 游戏和玩具卡片复用档案里的 card 摘要，避免首页与详情页各写一套介绍。
  */
 export const resources = [
   {
@@ -15,16 +16,10 @@ export const resources = [
     detailLabel: '查看游戏档案'
   },
   {
-    id: 'toybox',
-    title: '玩具箱 · Toybox',
-    type: '玩具',
-    note: '粒子沙盒、生命游戏和合成器，三个小玩具共用同一块 canvas。',
-    tags: ['Canvas', 'WebAudio', '零依赖'],
-    color: '#73d1cc',
-    // 玩具箱是独立构建的单文件；更新时重新构建 toybox 后覆盖 public/toys/toybox.html。
-    href: `${import.meta.env.BASE_URL}toys/toybox.html`,
-    newTab: true,
-    detailLabel: '打开玩具箱'
+    id: toyboxArchive.id,
+    ...toyboxArchive.card,
+    to: `/archive/${toyboxArchive.id}`,
+    detailLabel: '查看玩具档案'
   },
   {
     title: 'Vue 3 Composition API',
