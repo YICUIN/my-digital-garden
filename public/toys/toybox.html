@@ -1,0 +1,4320 @@
+<!doctype html>
+<!-- 本文件由 tools/build.mjs 生成：请改 index.html / src/ / styles/，然后 npm run build。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>玩具箱 · toybox</title>
+
+<style>/* styles/base.css */
+/* 全局骨架：主题变量、顶栏、画布、HUD、控制面板、toast。 */
+  :root{
+    --bg:#080a10; --fg:#e7ebf5; --dim:#8b94a8; --line:#1c2231;
+    --accent:#6ea8fe; --accent2:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 800px at 20% -10%, #121a2c 0%, var(--bg) 60%);
+    color:var(--fg); font:14px/1.5 system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+  header{display:flex; align-items:center; gap:16px; padding:13px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap}
+  .brand{font-weight:700; letter-spacing:.4px; display:flex; align-items:baseline; gap:9px}
+  .brand small{font-weight:400; color:var(--dim); font-size:12px; letter-spacing:0}
+  nav{display:flex; gap:6px; margin-left:auto}
+  nav button{
+    appearance:none; border:1px solid transparent; background:#111726; color:var(--dim);
+    padding:7px 14px; border-radius:999px; cursor:pointer; font-size:13px; transition:.18s;
+  }
+  nav button:hover{color:var(--fg); background:#182034}
+  nav button[aria-selected="true"]{
+    color:#0a0d14; background:linear-gradient(135deg,var(--accent),var(--accent2)); font-weight:600;
+  }
+  main{position:relative; flex:1; min-height:0}
+  canvas{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none}
+  #hud{position:absolute; top:12px; left:15px; font-size:12px; color:#aab4c8; pointer-events:none;
+       font-variant-numeric:tabular-nums; letter-spacing:.2px; padding:4px 11px;
+       border-radius:8px; background:rgba(8,10,16,.72); border:1px solid rgba(28,34,49,.9);
+       backdrop-filter:blur(6px)}
+  #hud:empty{display:none}
+  /* 居中而不是贴左边：贴左会把画布左下角整块盖住，网格四角就点不到了。
+     用 left/right:0 + margin:auto 居中，能保住原来的最大宽度（left:50% 会把可用宽度挤成一半）。 */
+  #panel{
+    position:absolute; left:0; right:0; bottom:14px; margin:0 auto;
+    width:fit-content; max-width:min(94%, 1000px);
+    display:flex; flex-wrap:wrap; gap:13px; align-items:center;
+    padding:10px 14px; border-radius:14px; background:rgba(16,22,36,.74); border:1px solid var(--line);
+    backdrop-filter:blur(10px); font-size:12px; color:var(--dim);
+  }
+  .ctl{display:flex; align-items:center; gap:7px; white-space:nowrap}
+  .ctl input[type=range]{width:100px; accent-color:var(--accent)}
+  /* 数字输入框（粒子上限）：窄一点，和滑块并排不挤 */
+  .ctl input[type=number]{
+    width:66px; padding:4px 6px; font-size:12px; text-align:right;
+    background:#141b2b; color:var(--fg); border:1px solid var(--line); border-radius:8px;
+    font-variant-numeric:tabular-nums;
+  }
+  .ctl input[type=number]:focus{outline:none; border-color:var(--accent)}
+  /* 颜色选择器（粒子配色的自定义端点） */
+  .ctl input[type=color]{
+    width:34px; height:24px; padding:0; cursor:pointer;
+    background:#141b2b; border:1px solid var(--line); border-radius:6px;
+  }
+  .ctl input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+  .ctl input[type=color]::-webkit-color-swatch{border:0; border-radius:4px}
+  .val{color:var(--fg); min-width:40px; font-variant-numeric:tabular-nums}
+  .btn{
+    appearance:none; border:1px solid var(--line); background:#141b2b; color:var(--fg);
+    padding:6px 12px; border-radius:9px; cursor:pointer; font-size:12px; transition:.15s;
+  }
+  .btn:hover{border-color:#2b3852; background:#182134}
+  .btn.on{background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0a0d14; font-weight:600; border-color:transparent}
+  select{background:#141b2b; color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:5px 8px; font-size:12px}
+  footer{padding:8px 18px; border-top:1px solid var(--line); color:var(--dim); font-size:12px; text-align:center}
+
+  #toast{
+    position:absolute; left:50%; bottom:28px; transform:translateX(-50%) translateY(8px);
+    padding:7px 15px; border-radius:999px; background:rgba(16,22,36,.9);
+    border:1px solid var(--line); color:#c8d2e6; font-size:12px; letter-spacing:.2px;
+    opacity:0; transition:opacity .22s ease, transform .22s ease; pointer-events:none; z-index:6;
+  }
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+  .sep{width:1px; height:20px; background:var(--line)}
+
+/* 沉浸模式 / 画布光标 */
+  /* 顶栏和页脚用 visibility 而不是 display:none —— 布局高度不变，
+     画布尺寸就不会跟着变，隐藏/恢复界面时粒子和锚点一个像素都不会移动。 */
+  body.ui-hidden header, body.ui-hidden footer{visibility:hidden}
+  body.ui-hidden #panel, body.ui-hidden #hud, body.ui-hidden #anchorCard{display:none}
+  /* no-cursor 要压过 aim-cursor / hover-anchor：隐身时不显示任何形态的光标 */
+  canvas.no-cursor, canvas.no-cursor.aim-cursor, canvas.no-cursor.hover-anchor{cursor:none}
+  canvas.aim-cursor{cursor:crosshair}
+  canvas.hover-anchor{cursor:pointer}
+</style>
+<style>/* styles/particles.css */
+/* 粒子沙盒专属：单个锚点的检查卡片。 */
+  #anchorCard{
+    position:absolute; top:14px; right:16px; width:256px; display:none;
+    padding:12px 14px 13px; border-radius:13px; background:rgba(16,22,36,.9);
+    border:1px solid var(--line); backdrop-filter:blur(10px); font-size:12px; color:var(--dim);
+    z-index:5; box-shadow:0 14px 34px rgba(0,0,0,.42);
+  }
+  #anchorCard.show{display:block}
+  #anchorCard h4{
+    margin:0 0 10px; font-size:12px; color:var(--fg); font-weight:600;
+    display:flex; align-items:center; gap:7px; padding-right:16px;
+    font-variant-numeric:tabular-nums;
+  }
+  #anchorCard h4 .dot{width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none}
+  #anchorCard .row{display:flex; align-items:center; gap:8px; margin:7px 0; white-space:nowrap}
+  #anchorCard .row input[type=range]{flex:1; min-width:0; accent-color:var(--accent)}
+  #anchorCard .row .val{min-width:40px; text-align:right; color:var(--fg); font-variant-numeric:tabular-nums}
+  #anchorCard .seg{display:flex; gap:5px; margin:2px 0 6px}
+  #anchorCard .seg .btn{flex:1; padding:5px 0; text-align:center}
+  #anchorCard .foot{display:flex; gap:6px; margin-top:10px}
+  #anchorCard .foot .btn{flex:1}
+  #anchorCard .x{
+    position:absolute; top:7px; right:9px; border:0; background:none; color:var(--dim);
+    cursor:pointer; font-size:15px; line-height:1; padding:3px 5px; border-radius:6px;
+  }
+  #anchorCard .x:hover{color:var(--fg); background:#1a2337}
+  #anchorCard .tip{margin-top:9px; color:#66718a; font-size:11px; line-height:1.45}
+
+/* 控制面板的分组弹层：把二十来个控件收进「力场 / 锚点 / 事件 / 显示」四个菜单。
+   弹层是绝对定位的，不参与 #panel 的 flex 排版，所以面板高度永远是固定的一行。 */
+  .pop{
+    display:none; position:absolute; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%);
+    width:max-content; min-width:300px; max-width:min(92vw, 880px);
+    flex-wrap:wrap; gap:12px 14px; align-items:center;
+    padding:12px 15px 13px; border-radius:13px; background:rgba(14,19,31,.97);
+    border:1px solid var(--line); backdrop-filter:blur(12px);
+    box-shadow:0 18px 44px rgba(0,0,0,.55); z-index:7;
+  }
+  .pop.open{display:flex}
+  .pop .pophead{
+    flex-basis:100%; display:flex; align-items:baseline; gap:8px;
+    font-size:11px; color:#8b94a8; letter-spacing:.3px;
+    cursor:grab; user-select:none;
+  }
+  .pop .pophead::before{content:"⠿"; opacity:.55; margin-right:2px; letter-spacing:-1px}
+  .pop .pophead span{color:#57617a}
+  .pop.dragging{cursor:grabbing}
+  .pop.dragging .pophead{cursor:grabbing}
+  .pop.dragging{user-select:none; box-shadow:0 22px 52px rgba(0,0,0,.65)}
+  .pop .sep{height:18px}
+</style>
+<style>/* styles/synth.css */
+/* 合成器专属：屏幕钢琴。 */
+  .piano{display:flex; position:relative; height:70px; width:min(460px, 46vw); user-select:none; -webkit-user-select:none}
+  .pkey{position:absolute; top:0; cursor:pointer; transition:filter .05s, transform .05s}
+  .pkey.white{
+    background:linear-gradient(#f6f8ff,#ccd4e8); border:1px solid #94a0bb;
+    border-radius:0 0 7px 7px; height:100%;
+  }
+  .pkey.white.down{background:linear-gradient(#c8e2ff,#7fb3ff); transform:translateY(2px)}
+  .pkey.black{
+    background:linear-gradient(#2b3247,#0b0f18); border:1px solid #000;
+    border-radius:0 0 5px 5px; height:61%; z-index:2;
+  }
+  .pkey.black.down{background:linear-gradient(#6d90e6,#2b4a9e)}
+  .pkey span{
+    position:absolute; bottom:4px; left:0; right:0; text-align:center;
+    font-size:10px; color:#5c6b8a; pointer-events:none;
+  }
+  .pkey.black span{color:#8fa1c8}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">玩具箱 <small>三个小东西 · 纯前端 · 无依赖</small></div>
+  <nav id="tabs"></nav>
+</header>
+<main>
+  <canvas id="stage"></canvas>
+  <div id="hud"></div>
+  <div id="panel"></div>
+  <div id="toast"></div>
+</main>
+<footer id="hint"></footer>
+
+<script>
+(function () {
+"use strict";
+
+/**
+ * 画布舞台：页面里唯一的 <canvas>、它的 2D 上下文，以及视口尺寸。
+ *
+ * W / H 是 CSS 像素（绘制坐标系），画布 backing store 已按 DPR 放大，
+ * ctx 也做过 setTransform，所以各玩具里可以直接用 CSS 像素画。
+ *
+ * W / H / DPR 用 `export let` 暴露：导入方拿到的是实时绑定，
+ * 调用 measureStage() 之后不用重新取值。
+ */
+
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d", { alpha: false });
+
+let W = 1;
+let H = 1;
+let DPR = 1;
+
+/** 量一次画布尺寸并同步 backing store / 变换。改窗口、切玩具后都要调。 */
+function measureStage() {
+  const r = canvas.getBoundingClientRect();
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.max(1, Math.round(r.width));
+  H = Math.max(1, Math.round(r.height));
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+
+/**
+ * 页面级 UI：HUD、底部控制面板、页脚提示、toast、沉浸模式开关。
+ * 所有玩具通过这里改公共界面，不要各自去查 DOM。
+ */
+
+const hudEl = document.getElementById("hud");
+const panelEl = document.getElementById("panel");
+const hintEl = document.getElementById("hint");
+const tabsEl = document.getElementById("tabs");
+const toastEl = document.getElementById("toast");
+
+/** 左上角状态行（传空串即隐藏）。 */
+const hud = (html) => { hudEl.innerHTML = html; };
+
+let toastTimer = 0;
+
+/** 底部居中的一次性提示；面板可见时自动抬高，避免盖住控件。 */
+function showToast(text) {
+  if (!text || !toastEl) return;
+  const panelShown = panelEl && panelEl.offsetHeight > 0
+    && !document.body.classList.contains("ui-hidden");
+  // 面板里可能开着分组弹层：它比面板高，toast 要再让开一截
+  const pop = panelShown ? document.querySelector("#panel .pop.open") : null;
+  const lift = pop ? pop.offsetHeight + 12 : 0;
+  toastEl.style.bottom = (panelShown ? panelEl.offsetHeight + 30 : 28) + lift + "px";
+  toastEl.textContent = text;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1700);
+}
+
+/** 沉浸模式：隐藏除画布外的一切。不传参就是取反。 */
+function toggleUI(next) {
+  const on = typeof next === "boolean" ? next : !document.body.classList.contains("ui-hidden");
+  document.body.classList.toggle("ui-hidden", on);
+  showToast(on ? "界面已隐藏 · 按 H 恢复" : "界面已恢复");
+}
+
+/** 无依赖的小工具，所有玩具共用。 */
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+/**
+ * 粒子沙盒 —— 3.2k 粒子的受力、拖尾与锚点系统。
+ * 依赖：core/stage.js（canvas/ctx/W/H/DPR）、core/ui.js（hud/toast/toggleUI）、core/util.js。
+ * 配套样式：styles/particles.css（锚点检查卡片）。
+ */
+
+
+
+
+let trail = null, tctx = null;
+function ensureTrail() {
+  if (!trail || trail.width !== canvas.width || trail.height !== canvas.height) {
+    trail = document.createElement("canvas");
+    trail.width = canvas.width;
+    trail.height = canvas.height;
+    tctx = trail.getContext("2d", { alpha: false });
+    tctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    tctx.fillStyle = "#080a10";
+    tctx.fillRect(0, 0, W, H);
+  }
+}
+
+const PCOLOR = new Map();
+/**
+ * 粒子颜色。色相 12°、明度 8%、饱和度 4% 各量化一档后缓存字符串：
+ * 同一帧里几千个粒子通常只落在几十种组合上，字符串不用重复拼。
+ */
+function particleColor(hue, light, sat) {
+  const hb = Math.round(hue / 12) * 12;
+  const lb = Math.max(0, Math.min(100, Math.round(light / 8) * 8));
+  const sb = sat === undefined ? 92 : Math.max(0, Math.min(100, Math.round(sat / 4) * 4));
+  const key = (hb * 100 + lb) * 1000 + sb;
+  let c = PCOLOR.get(key);
+  if (!c) {
+    c = "hsl(" + hb + "," + sb + "%," + lb + "%)";
+    PCOLOR.set(key, c);
+  }
+  return c;
+}
+
+/** "#rrggbb" → { h, s, l }（h 0–360，s/l 0–100）。配色自定义里用来反推范围。 */
+function hexToHsl(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return { h: 210, s: 60, l: 70 };
+  const n = parseInt(m[1], 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return { h, s: s * 100, l: l * 100 };
+}
+
+/**
+ * 配色模板，两种形态：
+ * - **色相池型**：`hues` 随机抽一个色相，`lo/hi` 是"静止 → 最快"的明度区间，`sat` 是饱和度区间；
+ * - **色带型**：给 `ramp`（按速度的若干个 [t, [h,s,l]] 停靠点），粒子颜色只看速度，
+ *   和色相池无关。两条曲线最终都落到同一个 `particleColor()` 缓存上。
+ */
+const PALETTES = {
+  neon: {
+    label: "霓虹",
+    hues: [180, 192, 204, 216, 228, 240, 252, 264, 276, 288, 300],
+    sat: [92, 92], lo: 42, hi: 80,
+  },
+  soft: {
+    label: "淡彩",
+    hues: [165, 185, 200, 215, 232, 250, 268, 285, 305, 330, 15, 45],
+    sat: [46, 52], lo: 64, hi: 88,
+  },
+  mist: {
+    label: "雾色",
+    hues: [180, 195, 210, 225, 240, 255, 270, 285, 300],
+    sat: [30, 36], lo: 56, hi: 80,
+  },
+  moon: {
+    label: "冷月",
+    hues: [190, 205, 220, 235, 250, 265, 280, 295],
+    sat: [55, 62], lo: 64, hi: 88,
+  },
+  heat: {
+    label: "余烬",
+    // 色带型：静止纯黑 → 中速纯白 → 高速纯红。停靠点是 [t, [h, s%, l%]]，t 用 speedMax 归一化。
+    // 饱和度为 0 的中间那档是纯白，两端各自收敛到黑 / 红；黑底上纯黑等于看不见，
+    // 所以"静止"其实是"暗到消失"，动起来才点亮 —— 这就是余烬感。
+    ramp: [
+      [0.00, [0, 0, 0]],
+      [0.45, [0, 0, 100]],
+      [1.00, [0, 100, 50]],
+    ],
+    speedMax: 7,
+    sat: [0, 100], lo: 0, hi: 100,
+  },
+};
+
+/**
+ * 色带取色：按 t 在停靠点之间线性插值（h/s/l 分别插）。
+ * 色带自己量化得比模板细（明度 4%、饱和 8%）：模板的 8% 明度台阶在"黑 → 白"这段只剩 12 级，
+ * 看起来像突然跳亮；4% 有 25 级，暗部过渡才顺，而且纯白（100%）也不会被量化成 96%。
+ * 缓存按 t 的 1/64 量化值存，一个色带最多 65 条字符串。
+ */
+function rampColor(pal, t) {
+  const q = Math.round(clamp(t, 0, 1) * 64) / 64;
+  const key = "r" + pal.mode + ":" + q;   // 带上 mode：以后再加别的色带模板也不会串色
+  let c = PCOLOR.get(key);
+  if (c) return c;
+  const stops = pal.ramp;
+  let i = 0;
+  while (i < stops.length - 2 && q > stops[i + 1][0]) i++;
+  const [t0, c0] = stops[i];
+  const [t1, c1] = stops[i + 1];
+  const u = t1 === t0 ? 0 : (q - t0) / (t1 - t0);
+  const hb = ((Math.round((c0[0] + (c1[0] - c0[0]) * u) / 8) * 8) % 360 + 360) % 360;
+  const sb = clamp(Math.round((c0[1] + (c1[1] - c0[1]) * u) / 8) * 8, 0, 100);
+  const lb = clamp(Math.round((c0[2] + (c1[2] - c0[2]) * u) / 4) * 4, 0, 100);
+  c = "hsl(" + hb + "," + sb + "%," + lb + "%)";
+  PCOLOR.set(key, c);
+  return c;
+}
+
+/**
+ * 按 t（0 = 静止端，1 = 最快端）取色。色带模板走 ramp，色相池模板走"色相 + 区间插值"。
+ * 渲染（simulate）和单点查询（colorOf）都走它，保证"看到的"和"断言到的"是同一套公式。
+ */
+function palColor(pal, hue, t) {
+  if (pal.ramp) return rampColor(pal, t);
+  return particleColor(hue, pal.lo + (pal.hi - pal.lo) * t,
+    pal.sat[0] + (pal.sat[1] - pal.sat[0]) * t);
+}
+
+/**
+ * 湮灭粒子拖尾用的两种颜色（外层紫光 / 内层白芯）。
+ * alpha 量化成 1/8 档、字符串只建一次：两条尾巴加起来每帧几千次，别在循环里拼。
+ */
+const ANN_GLOW = [];
+const ANN_CORE = [];
+for (let i = 0; i <= 8; i++) {
+  const a = i / 8;
+  ANN_GLOW.push("rgba(206,160,255," + (0.82 * a).toFixed(3) + ")");
+  ANN_CORE.push("rgba(245,235,255," + (0.5 * a).toFixed(3) + ")");
+}
+
+const Particles = {
+  id: "particles",
+  label: "粒子沙盒",
+  hint: "左键吸引 · 右键排斥 · 空格爆炸 · 滚轮增删 · 点锚点可单独编辑 · Del 删除 · G 网格 · M 鼠标 · C 隐鼠标 · 1/2/3 锚点 · 黑洞 B · 湮灭洞 N · 光线 L（左键拖方向） · 湮灭 X · 释放 P · 坍缩 T · H 隐藏界面",
+
+  GRID: 40,
+  MAX_P: 100000,   // 硬天花板：面板「上限」输入框也不允许超过（防手滑打出 999999 把帧率打死）
+  maxP: 6400,      // 当前粒子上限，可在面板「上限」里手动改（滑块和滚轮都受它约束）
+  list: [],
+  anchors: [],
+  force: 90,
+  repel: 110,
+  burstPower: 9,
+  damp: 0.986,
+  gridOn: false,
+  mouseOn: true,
+  cursorOff: false,
+
+  // —— 粒子配色：模板五选一，或自定义两个端点色（按速度在两端之间插值） ——
+  colorMode: "neon",             // neon | soft | mist | moon | heat | custom
+  colorA: "#3b6ea5",             // 自定义：慢速端
+  colorB: "#c3b1e1",             // 自定义：快速端
+  placeMode: "",
+  period: 1200,
+  duty: 0.3,
+  target: { x: 0, y: 0, sign: 0 },
+  aim: { x: 0, y: 0 },
+  hasPointer: false,
+  hover: null,
+  selected: null,
+  time: 0,
+  // 上一次布局时的画布尺寸：用来在尺寸变化时按比例搬动场景（见 remapToStage）
+  layout: null,
+  ui: null,
+  card: null,
+
+  // —— 事件系统：黑洞 / 光线。数据结构与调参见 docs/EVENTS.md ——
+  blackholes: [],    // [{ x,y,vx,vy, age,life, power,mass, spin, ring:[{ang,r,spin,hue,size}] }]
+  bhMode: false,     // 鼠标放置黑洞模式：左键单击放一个
+  bhLife: 10000,     // 新黑洞的基础寿命（ms）：滑块改的是"以后新放的"，已有黑洞不受影响
+  bhBounce: true,    // 黑洞碰边：true=反弹；false=像粒子一样从另一侧出现
+  bhOpacity: 0.85,   // 黑洞本体不透明度：0=全透明，1=漆黑
+  collapseOn: false, // 粒子坍缩成洞开关
+  collapseCd: 0,     // 坍缩检测的冷却（ms），避免同一团粒子连续生成
+  COLLAPSE_N: 1500,  // 坍缩阈值：约 240px 见方的邻域里 ≥ 这么多"没被吸住"的粒子就成洞
+  BH_FEED: 500,      // 黑洞每吞进这么多粒子，剩余寿命 +1s（动态加成，见 simulate 吸收段）
+  rays: [],          // [{ pts:[[x,y]…], dir:{x,y}, speed, age, life, done }]
+  rayMode: false,
+  raySpeed: 700,     // 光线头部推进速度 px/s，滑块实时作用到已飞出的光线
+  rayDrag: null,     // 正在拖方向：{ x0,y0,x1,y1 }
+  flashes: [],       // 黑洞蒸发 / 合并的冲击波：[{ x,y, age,life, r0,r1 }]
+
+  // —— 湮灭锚点：开启后每秒朝随机方向吐出"湮灭粒子"，撞到普通粒子就双方一起消失 ——
+  annihilators: [],  // [{ kind:"ann", x,y, on, rate, speed, emit }]
+  annParts: [],      // [{ x,y,vx,vy, age,life }]，不占 list、不计入粒子上限
+  annMode: false,    // 鼠标放置模式：单击放一个（初始关闭）
+  annRate: 20,       // 新建湮灭锚点的默认「每秒生成数」
+  annSpeed: 600,     // 新建湮灭锚点的默认「射出速度」px/s
+  ANN_LIFE: 6000,    // 湮灭粒子的寿命（ms）：撞不到东西也会自己消散，避免无限堆积
+  MAX_ANN: 2000,     // 湮灭粒子的硬上限（只保护帧率，和粒子上限无关）
+  annBhMode: false,  // 湮灭黑洞放置模式：单击放一个（和黑洞 B 一样能自己选位置）
+
+  // —— 释放锚点：开启后每秒朝随机方向吐出**普通粒子**，吐出来的就是 list 里的粒子，不会自己消失 ——
+  emitters: [],      // [{ kind:"emit", x,y, on, rate, speed, emit }]
+  emitMode: false,   // 鼠标放置模式：单击放一个（初始关闭）
+  emitRate: 12,      // 新建释放锚点的默认「每秒生成数」
+  emitSpeed: 300,    // 新建释放锚点的默认「射出速度」px/s
+
+  controls: `
+    <label class="ctl">粒子<input id="pCount" type="range" min="200" max="6400" step="200" value="1100"><span class="val" id="pCountV">1100</span></label>
+    <label class="ctl" title="粒子数上限，可直接输入（200–100000）；调低会立刻裁掉多出来的粒子">上限<input id="pMaxP" type="number" min="200" max="100000" step="100" value="6400"></label>
+    <button class="btn" id="pBurst" title="以屏幕中心炸一下（空格同效）">爆炸</button>
+    <button class="btn" id="pReset" title="粒子重新撒一遍，锚点/湮灭锚点回到初始状态">重置</button>
+    <span class="sep"></span>
+    <button class="btn popbtn" id="pPopForce" data-pop="popForce">力场 ▾</button>
+    <button class="btn popbtn" id="pPopAnchor" data-pop="popAnchor">锚点 ▾</button>
+    <button class="btn popbtn" id="pPopEvent" data-pop="popEvent">事件 ▾</button>
+    <button class="btn popbtn" id="pPopView" data-pop="popView">显示 ▾</button>
+    <button class="btn" id="pHide" title="隐藏除画布外的一切（H），画布尺寸不变">隐藏 H</button>
+
+    <div class="pop" id="popForce">
+      <div class="pophead">力场 <span>鼠标按住与新建锚点用的力度</span></div>
+      <label class="ctl" title="左键吸引的力度，也是新吸引点的默认力度">引力<input id="pForce" type="range" min="0" max="520" value="90"><span class="val" id="pForceV">90</span></label>
+      <label class="ctl" title="右键排斥的力度，也是新排斥点的默认力度">斥力<input id="pRepelF" type="range" min="0" max="520" value="110"><span class="val" id="pRepelFV">110</span></label>
+      <label class="ctl" title="爆炸冲量，也是新爆炸点的默认力度">爆力<input id="pBurstF" type="range" min="1" max="40" value="9"><span class="val" id="pBurstFV">9</span></label>
+      <label class="ctl" title="速度每帧保留的比例：越小停得越快">阻尼<input id="pDamp" type="range" min="960" max="1000" value="986"><span class="val" id="pDampV">.986</span></label>
+    </div>
+
+    <div class="pop" id="popAnchor">
+      <div class="pophead">锚点 <span>点画布放置；点已有锚点可单独编辑</span></div>
+      <button class="btn" id="pPlaceA">+吸引 1</button>
+      <button class="btn" id="pPlaceR">+排斥 2</button>
+      <button class="btn" id="pPlaceB">+爆炸 3</button>
+      <button class="btn" id="pClearA">清锚点</button>
+      <label class="ctl" title="只影响之后新建的锚点">新周期<input id="pPeriod" type="range" min="200" max="3000" step="50" value="1200"><span class="val" id="pPeriodV">1.2s</span></label>
+      <label class="ctl" title="一个周期里「开着」的时间占比，只影响之后新建的锚点">新占空<input id="pDuty" type="range" min="5" max="90" value="30"><span class="val" id="pDutyV">30%</span></label>
+      <select id="pBulkType" title="选择要批量套用的锚点类型">
+        <option value="all">全部锚点</option>
+        <option value="attract">吸引锚点</option>
+        <option value="repel">排斥锚点</option>
+        <option value="burst">爆炸锚点</option>
+      </select>
+      <button class="btn" id="pBulkGo" title="把上面的新周期 / 新占空 / 三个力度滑块，一次性套用到所选类型的全部锚点（不改相位）">套用当前参数</button>
+      <select id="pPreset" title="按当前模式放置一组锚点（棋盘正负自带模式）">
+        <option value="">预设布局…</option>
+        <option value="center">中心 1 点</option>
+        <option value="lr">左右对称</option>
+        <option value="tb">上下对称</option>
+        <option value="quad">四角对称</option>
+        <option value="cross">十字 5 点</option>
+        <option value="ring">环形 6 点</option>
+        <option value="hex">六边形点阵</option>
+        <option value="sun">向日葵螺旋</option>
+        <option value="arms">双螺旋臂</option>
+        <option value="checker">棋盘正负</option>
+      </select>
+    </div>
+
+    <div class="pop" id="popEvent">
+      <div class="pophead">事件 <span>黑洞 / 光线 / 湮灭，都是限时的</span></div>
+      <button class="btn" id="pBlackhole" title="进入黑洞模式：左键单击放置一个黑洞（最多 5 个）；黑洞之间会互相绕转、衰减并合">黑洞 B</button>
+      <button class="btn" id="pAnnHole" title="湮灭黑洞模式：左键单击放置一个湮灭黑洞（吃普通粒子、吞湮灭粒子；撞上普通黑洞会同归于尽）">湮灭洞 N</button>
+      <label class="ctl" title="只影响之后新放的黑洞；已经在场上的黑洞寿命不变">洞寿<input id="pBhLife" type="range" min="3" max="30" step="1" value="10"><span class="val" id="pBhLifeV">10s</span></label>
+      <button class="btn on" id="pBhBounce" title="黑洞碰到画布边缘时：开=反弹；关=像粒子一样从另一侧出现">边界反弹</button>
+      <label class="ctl" title="黑洞本体（事件视界）的不透明度：0=完全透明，1=漆黑。只影响黑盘，光圈和粒子不受影响">洞面<input id="pBhOpacity" type="range" min="0" max="1" step="0.05" value="0.85"><span class="val" id="pBhOpacityV">85%</span></label>
+      <button class="btn" id="pCollapse" title="开启后，≥1500 个粒子（或湮灭粒子）被压缩在一起会自发坍缩成黑洞；之后每吞进 500 个粒子，剩余寿命 +1 秒">坍缩成洞</button>
+      <button class="btn" id="pRay" title="光线模式：左键按下定切入点，拖出方向后松手发射；光线会被锚点和黑洞弯折，存在 10 秒">光线 L</button>
+      <label class="ctl" title="光线头部推进速度（px/s），拖动时实时生效">光速<input id="pRaySpeed" type="range" min="150" max="2400" step="50" value="700"><span class="val" id="pRaySpeedV">700</span></label>
+      <button class="btn" id="pAnn" title="湮灭锚点模式：左键单击放置一个（默认关闭）；点它可以在卡片里开启、调每秒生成数与射出速度；湮灭粒子撞到普通粒子会一起消失">湮灭 X</button>
+      <button class="btn" id="pEmit" title="释放锚点模式：左键单击放置一个（默认关闭）；开启后每秒朝随机方向吐出普通粒子，这些粒子不会自己消失，受引力和阻尼">释放 P</button>
+    </div>
+
+    <div class="pop" id="popView">
+      <div class="pophead">显示 <span>只影响交互与辅助线，不动粒子</span></div>
+      <button class="btn" id="pGrid">网格 G</button>
+      <button class="btn on" id="pMouse">鼠标 M</button>
+      <button class="btn" id="pCursor" title="隐藏光标，但点击/拖动照常生效">隐鼠标 C</button>
+      <select id="pColorMode" title="粒子配色模板；最后两档是「余烬」色带和自定义两端色">
+        <option value="neon">配色：霓虹</option>
+        <option value="soft">配色：淡彩</option>
+        <option value="mist">配色：雾色</option>
+        <option value="moon">配色：冷月</option>
+        <option value="heat">配色：余烬</option>
+        <option value="custom">配色：自定义…</option>
+      </select>
+      <label class="ctl" id="pCustomWrap" style="display:none" title="慢速端 / 快速端：粒子颜色按速度在这两个颜色之间插值">
+        色<input id="pColorA" type="color" value="#3b6ea5">
+        <input id="pColorB" type="color" value="#c3b1e1">
+      </label>
+    </div>
+  `,
+
+  make(x, y) {
+    const a = Math.random() * Math.PI * 2;
+    const s = rand(0.2, 2.4);
+    return { x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, hue: this.pickHue() };
+  },
+
+  /**
+   * 当前配色。模板直接用表里的值；自定义模式从两个端点色反推：
+   * 色相沿**较短的那条弧**插值，饱和度 / 明度也各自在两端之间插值。
+   * 速度只决定"落在两端的哪个位置"，和原来的计算规则一致（静止=暗端，越快越接近亮端）。
+   */
+  palette() {
+    if (this._pal && this._pal.mode === this.colorMode
+      && this._pal.a === this.colorA && this._pal.b === this.colorB) return this._pal;
+
+    let pal;
+    if (this.colorMode === "custom") {
+      const A = hexToHsl(this.colorA);
+      const B = hexToHsl(this.colorB);
+      let dh = B.h - A.h;
+      if (dh > 180) dh -= 360;
+      if (dh < -180) dh += 360;
+      const h0 = A.h;
+      const sLo = Math.min(A.s, B.s), sHi = Math.max(A.s, B.s);
+      const lLo = Math.min(A.l, B.l), lHi = Math.max(A.l, B.l);
+      pal = {
+        mode: "custom", a: this.colorA, b: this.colorB,
+        h0, dh,
+        sat: [sLo, sHi],
+        lo: clamp(lLo, 18, 88),
+        hi: clamp(Math.max(lHi, lLo + 6), 30, 94),
+        custom: true,
+      };
+    } else {
+      const p = PALETTES[this.colorMode] || PALETTES.neon;
+      pal = {
+        mode: this.colorMode, a: this.colorA, b: this.colorB,
+        hues: p.hues, sat: p.sat, lo: p.lo, hi: p.hi,
+        ramp: p.ramp || null,
+        speedMax: p.speedMax || 7.6,
+        custom: false,
+      };
+    }
+    this._pal = pal;
+    return pal;
+  },
+
+  /** 新粒子取一个色相：模板随机抽一个档，自定义在两点之间取。色带模式用不到色相。 */
+  pickHue() {
+    const pal = this.palette();
+    if (pal.ramp) return 0;
+    if (pal.custom) {
+      const u = Math.random();
+      return (pal.h0 + pal.dh * u + 360) % 360;
+    }
+    return pal.hues[(Math.random() * pal.hues.length) | 0];
+  },
+
+  /** 速度 → 配色区间里的位置（0 = 静止端，1 = 最快端）。色带模板自己定义上限速度。 */
+  colorT(sp) {
+    const pal = this.palette();
+    return clamp(sp / (pal.speedMax || 7.6), 0, 1);
+  },
+
+  /** 某颗粒子当前该用的颜色（色带模板下只看速度，不抽色相）。 */
+  colorOf(p, sp) {
+    const pal = this.palette();
+    return palColor(pal, p.hue, this.colorT(sp));
+  },
+
+  /** 切配色：给场上已有的粒子重新抽色相，位置和速度都不动。 */
+  setColorMode(mode) {
+    this.colorMode = mode;
+    this._pal = null;
+    for (const p of this.list) p.hue = this.pickHue();
+    if (this.ui) {
+      this.ui.colorMode.value = mode;
+      this.ui.customWrap.style.display = mode === "custom" ? "" : "none";
+    }
+    this.syncUI();
+    showToast("粒子配色：" + (mode === "custom" ? "自定义" : PALETTES[mode].label));
+  },
+
+  /**
+   * 重置时的初始分布。**按画布面积均匀撒**，不再用"中心 + 随机半径"——
+   * 后者在圆心附近的密度是边缘的好几倍，3000 粒子重置时中心一小块就能堆到上千，
+   * 如果「坍缩成洞」开着，会一重置就凭空冒出一个黑洞。
+   * 均匀铺满后，任意 240px 见方的窗口里大约只有总量的 6%，远低于 1500 的坍缩阈值。
+   */
+  seed(n) {
+    this.list = [];
+    const m = 18;   // 留一点边距，避免一出生就贴边回卷
+    const w = Math.max(1, W - m * 2);
+    const h = Math.max(1, H - m * 2);
+    for (let i = 0; i < n; i++) {
+      this.list.push(this.make(m + Math.random() * w, m + Math.random() * h));
+    }
+  },
+
+  count(n) {
+    n = clamp(n, 200, this.maxP);
+    const list = this.list;
+    if (list.length > n) list.length = n;
+    while (list.length < n) list.push(this.make(rand(0, W), rand(0, H)));
+  },
+
+  /**
+   * 改「粒子上限」。
+   *
+   * 上限是动态的：面板里的数字输入框直接改 `maxP`，滑块 max、滚轮、`count()` 全都跟着它走。
+   * 调低时多出来的粒子会被**立刻裁掉**（上限就是上限，不玩"先留着慢慢删"），
+   * 调高不会自动补粒子，等用户自己拖滑块 / 滚轮。
+   */
+  setMaxP(n) {
+    const v = clamp(Math.round(Number(n) || 0), 200, this.MAX_P);
+    this.maxP = v;
+    if (this.ui) {
+      this.ui.maxP.value = String(v);
+      this.ui.count.max = String(v);
+      // 滑块当前值可能已经超过新上限，视觉上先夹住
+      if (+this.ui.count.value > v) this.ui.count.value = String(v);
+    }
+    let trimmed = 0;
+    if (this.list.length > v) {
+      trimmed = this.list.length - v;
+      this.list.length = v;
+    }
+    this.syncUI();
+    return { maxP: v, trimmed };
+  },
+
+  /**
+   * 吸附到网格节点。节点只会取画布内真实存在的那些（0, 40, …, ⌊W/40⌋·40），
+   * 否则在右下角点击会取整到画布外面（例如 1440 > 1424），锚点直接看不见也点不到。
+   */
+  snap(x, y) {
+    if (!this.gridOn) return { x, y };
+    const g = this.GRID;
+    const maxX = Math.floor(W / g) * g;
+    const maxY = Math.floor(H / g) * g;
+    return {
+      x: clamp(Math.round(x / g) * g, 0, maxX),
+      y: clamp(Math.round(y / g) * g, 0, maxY),
+    };
+  },
+
+  burstAt(cx, cy, power) {
+    for (const p of this.list) {
+      const dx = p.x - cx, dy = p.y - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      const falloff = 1 / (1 + d / 260);
+      const v = rand(power * 0.55, power * 1.35) * (0.3 + 0.7 * falloff);
+      p.vx += (dx / d) * v;
+      p.vy += (dy / d) * v;
+    }
+    // 湮灭粒子也是"粒子"，爆炸同样推得动；它们更轻（没有质量概念），给 0.7 的折扣
+    for (const q of this.annParts) {
+      const dx = q.x - cx, dy = q.y - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      const falloff = 1 / (1 + d / 260);
+      const v = rand(power * 0.55, power * 1.35) * (0.3 + 0.7 * falloff) * 0.7;
+      q.vx += (dx / d) * v;
+      q.vy += (dy / d) * v;
+    }
+  },
+
+  hitAnchor(x, y) {
+    let best = null;
+    let bestD = 20;
+    const take = (list) => {
+      for (const a of list) {
+        const d = Math.hypot(a.x - x, a.y - y);
+        if (d <= bestD) { best = a; bestD = d; }
+      }
+    };
+    take(this.anchors);
+    take(this.annihilators);
+    take(this.emitters);
+    return best;
+  },
+
+  /**
+   * 指针落点命中锚点：先按原始坐标找，没找到再按吸附后的节点找。
+   * 边缘那一圈离最近的节点有二三十像素，只按原始坐标判断会"看得见却点不中"。
+   */
+  hitPointer(x, y) {
+    const direct = this.hitAnchor(x, y);
+    if (direct || !this.gridOn) return direct;
+    const s = this.snap(x, y);
+    return this.hitAnchor(s.x, s.y);
+  },
+
+  newAnchor(x, y, mode) {
+    const period = this.period;
+    return {
+      x, y, mode,
+      period,
+      duty: this.duty,
+      // 每个锚点自带三种模式的力度，切换模式不会互相污染
+      powers: {
+        attract: this.force,
+        repel: this.repel,
+        burst: this.burstPower,
+      },
+      // 每个锚点自带计时起点：新建时随机错开，重置时统一归零 → 全场同步重启
+      epoch: this.time - Math.random() * period,
+      active: false,
+      warm: 0,
+    };
+  },
+
+  /** 该锚点当前周期的力度（按模式取）。 */
+  powerOf(a) {
+    return a.powers[a.mode];
+  },
+
+  /** 该锚点当前周期内已经走过的毫秒数（0 ≤ v < period）。 */
+  cycle(a) {
+    const p = a.period;
+    return (((this.time - a.epoch) % p) + p) % p;
+  },
+
+  addAnchor(x, y, mode) {
+    this.anchors.push(this.newAnchor(x, y, mode));
+    showToast("锚点 +1 · 周期 " + (this.period / 1000).toFixed(1) + "s · 占空 " + Math.round(this.duty * 100) + "%");
+  },
+
+  /**
+   * 预设布局。每个点可以自带模式（棋盘格就是正负交替），
+   * 有机图形（六边形 / 螺旋）不吸附网格，否则形状会被 40px 的格子打散。
+   */
+  addPreset(name) {
+    const mode = this.placeMode || "attract";
+    const cx = W / 2, cy = H / 2;
+    const R = Math.min(W, H);
+    const margin = 24;
+    let pts = [];
+    let exact = false;
+
+    switch (name) {
+      case "center":
+        pts = [[cx, cy]];
+        break;
+      case "lr":
+        pts = [[W * 0.25, cy], [W * 0.75, cy]];
+        break;
+      case "tb":
+        pts = [[cx, H * 0.25], [cx, H * 0.75]];
+        break;
+      case "quad":
+        pts = [
+          [W * 0.22, H * 0.25], [W * 0.78, H * 0.25],
+          [W * 0.22, H * 0.75], [W * 0.78, H * 0.75],
+        ];
+        break;
+      case "cross":
+        pts = [[cx, cy], [cx, H * 0.15], [cx, H * 0.85], [W * 0.15, cy], [W * 0.85, cy]];
+        break;
+      case "ring":
+        for (let i = 0; i < 6; i++) {
+          const a = -Math.PI / 2 + (i * Math.PI) / 3;
+          pts.push([cx + Math.cos(a) * R * 0.3, cy + Math.sin(a) * R * 0.3]);
+        }
+        break;
+
+      // 六边形点阵：六个方向等效，粒子不会往某一个固定方向塌
+      case "hex": {
+        exact = true;
+        const d = clamp(Math.round(R * 0.26), 140, 240);
+        const dy = d * Math.sqrt(3) / 2;
+        const cols = Math.floor((W - d) / d);
+        const rows = Math.floor((H - dy) / dy);
+        for (let r = 0; r <= rows; r++) {
+          for (let c = 0; c <= cols; c++) {
+            const x = cx + (c - cols / 2) * d + (r % 2 ? d / 2 : 0);
+            const y = cy + (r - rows / 2) * dy;
+            if (x > margin && x < W - margin && y > margin && y < H - margin) pts.push([x, y, mode]);
+          }
+        }
+        break;
+      }
+
+      // 向日葵：半径开根号、角度每次转 137.5°，中心密外围疏，自带旋转感
+      case "sun": {
+        exact = true;
+        const n = 34;
+        const g = Math.PI * (3 - Math.sqrt(5));
+        for (let i = 1; i <= n; i++) {
+          const r = Math.sqrt(i / n) * R * 0.42;
+          const a = i * g;
+          pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, mode]);
+        }
+        break;
+      }
+
+      // 双螺旋臂：两条臂相差半圈、各绕 1.26 圈，同半径上永远是相对的两点，不会撞在一起
+      case "arms": {
+        exact = true;
+        const n = 14;
+        const span = 4.2;
+        for (const arm of [0, 1]) {
+          for (let i = 0; i < n; i++) {
+            const t = i / (n - 1);
+            const r = R * 0.1 + t * R * 0.32;
+            const a = arm * Math.PI + t * span;
+            pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, mode]);
+          }
+        }
+        break;
+      }
+
+      // 棋盘正负：吸引/排斥交错，鞍点连成网，粒子沿格线游走
+      case "checker": {
+        const d = 160;
+        const cols = Math.max(1, Math.floor(W / d));
+        const rows = Math.max(1, Math.floor(H / d));
+        const ox = (W - cols * d) / 2, oy = (H - rows * d) / 2;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = ox + (c + 0.5) * d;
+            const y = oy + (r + 0.5) * d;
+            pts.push([x, y, (r + c) % 2 ? "repel" : "attract"]);
+          }
+        }
+        break;
+      }
+    }
+
+    if (!pts.length) return;
+
+    for (const [px, py, m] of pts) {
+      const s = exact ? { x: px, y: py } : this.snap(px, py);
+      this.anchors.push(this.newAnchor(s.x, s.y, m || mode));
+    }
+
+    const modes = new Set(pts.map(([, , m]) => m || mode));
+    const label = modes.size > 1 ? "吸引 / 排斥" : mode === "attract" ? "吸引" : mode === "repel" ? "排斥" : "爆炸";
+    showToast("已放置 " + pts.length + " 个【" + label + "】锚点 · 周期 " + (this.period / 1000).toFixed(1) + "s");
+    this.syncUI();
+  },
+
+  removeAnchor(a) {
+    const i = this.anchors.indexOf(a);
+    if (i >= 0) this.anchors.splice(i, 1);
+    if (this.selected === a) this.select(null);
+    showToast("锚点已删除");
+    this.syncUI();
+  },
+
+  removeAnnihilator(a) {
+    const i = this.annihilators.indexOf(a);
+    if (i >= 0) this.annihilators.splice(i, 1);
+    if (this.selected === a) this.select(null);
+    showToast("湮灭锚点已删除");
+    this.syncUI();
+  },
+
+  /** 选中的是湮灭锚点而不是普通锚点。 */
+  isAnn(a) {
+    return !!a && this.annihilators.includes(a);
+  },
+
+  select(a) {
+    const ok = a && (this.anchors.includes(a) || this.annihilators.includes(a)
+      || this.emitters.includes(a));
+    this.selected = ok ? a : null;
+    this.syncCard();
+    this.syncUI();
+  },
+
+  ensureCard() {
+    let el = document.getElementById("anchorCard");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "anchorCard";
+    el.innerHTML = `
+      <button class="x" id="acClose" title="关闭">×</button>
+      <h4><span class="dot" id="acDot"></span><span id="acTitle">锚点</span></h4>
+      <div id="acAnchorBody">
+        <div class="seg">
+          <button class="btn" data-mode="attract">吸引</button>
+          <button class="btn" data-mode="repel">排斥</button>
+          <button class="btn" data-mode="burst">爆炸</button>
+        </div>
+        <div class="row">周期<input id="acPeriod" type="range" min="200" max="3000" step="50"><span class="val" id="acPeriodV"></span></div>
+        <div class="row" title="一个周期里「开着」的时间占比：30% = 周期 1.2s 里亮 0.36s">占空<input id="acDuty" type="range" min="5" max="90"><span class="val" id="acDutyV"></span></div>
+        <div class="row"><span id="acPowerL">引力</span><input id="acPower" type="range" min="0" max="520" step="5"><span class="val" id="acPowerV"></span></div>
+      </div>
+      <div id="acAnnBody" style="display:none">
+        <div class="row"><span>状态</span><button class="btn" id="acAnnOn">关闭</button></div>
+        <div class="row" title="开启后每秒朝随机方向吐出多少个湮灭粒子">每秒<input id="acAnnRate" type="range" min="1" max="120" step="1"><span class="val" id="acAnnRateV"></span></div>
+        <div class="row" title="湮灭粒子出手速度 px/s（之后只受阻尼影响，不再加速）">射速<input id="acAnnSpeed" type="range" min="60" max="2000" step="10"><span class="val" id="acAnnSpeedV"></span></div>
+      </div>
+      <div id="acEmitBody" style="display:none">
+        <div class="row"><span>状态</span><button class="btn" id="acEmitOn">关闭</button></div>
+        <div class="row" title="开启后每秒朝随机方向吐出多少个基本粒子">每秒<input id="acEmitRate" type="range" min="1" max="200" step="1"><span class="val" id="acEmitRateV"></span></div>
+        <div class="row" title="吐出粒子的出手速度 px/s（之后和普通粒子一样受引力和阻尼）">射速<input id="acEmitSpeed" type="range" min="30" max="1200" step="10"><span class="val" id="acEmitSpeedV"></span></div>
+      </div>
+      <div class="foot">
+        <button class="btn" id="acRestart">重启此点</button>
+        <button class="btn" id="acSame">套用同类</button>
+        <button class="btn" id="acDelete">删除</button>
+      </div>
+      <div class="tip" id="acTip">只改这一个锚点：每个点有自己的一套力度（吸引/排斥/爆炸各记一份），切换模式不会互相覆盖。「套用同类」把这套参数同步给所有同类型锚点（相位保留）。Del 或下方「删除」删掉此点。</div>`;
+    document.querySelector("main").appendChild(el);
+    return el;
+  },
+
+  syncCard() {
+    const card = this.card;
+    if (!card) return;
+    const a = this.selected;
+    const isAnn = this.isAnn(a);
+    const isEmit = this.isEmit(a);
+    const special = isAnn || isEmit;
+    if (!a || !(special || this.anchors.includes(a))) {
+      this.selected = null;
+      card.el.classList.remove("show");
+      return;
+    }
+    card.el.classList.add("show");
+    card.anchorBody.style.display = special ? "none" : "";
+    card.annBody.style.display = isAnn ? "" : "none";
+    card.emitBody.style.display = isEmit ? "" : "none";
+    card.restart.style.display = special ? "none" : "";
+
+    if (isAnn) {
+      const idx = this.annihilators.indexOf(a) + 1;
+      const color = a.on ? "#c084fc" : "#6b7280";
+      card.title.textContent = "湮灭锚点 " + idx + " / " + this.annihilators.length
+        + (a.on ? " · 运行中" : " · 已关闭");
+      card.dot.style.background = color;
+      card.dot.style.boxShadow = "0 0 9px " + color;
+      card.annOn.textContent = a.on ? "关闭它" : "启动它";
+      card.annOn.classList.toggle("on", a.on);
+      card.annRate.value = a.rate;
+      card.annRateV.textContent = a.rate + "/s";
+      card.annSpeed.value = a.speed;
+      card.annSpeedV.textContent = a.speed + "px/s";
+      card.tip.textContent = "湮灭锚点每秒朝随机方向吐出「湮灭粒子」，粒子只受阻尼、不占粒子上限；"
+        + "撞到普通粒子时两者一起消失（粒子数会掉）。「套用同类」把每秒/射速同步给所有湮灭锚点，开关状态各自保留。Del 删除此点。";
+      return;
+    }
+
+    if (isEmit) {
+      const idx = this.emitters.indexOf(a) + 1;
+      const color = a.on ? "#4ade80" : "#6b7280";
+      card.title.textContent = "释放锚点 " + idx + " / " + this.emitters.length
+        + (a.on ? " · 运行中" : " · 已关闭");
+      card.dot.style.background = color;
+      card.dot.style.boxShadow = "0 0 9px " + color;
+      card.emitOn.textContent = a.on ? "关闭它" : "启动它";
+      card.emitOn.classList.toggle("on", a.on);
+      card.emitRate.value = a.rate;
+      card.emitRateV.textContent = a.rate + "/s";
+      card.emitSpeed.value = a.speed;
+      card.emitSpeedV.textContent = a.speed + "px/s";
+      card.tip.textContent = "释放锚点每秒朝随机方向吐出「基本粒子」——它们就是普通的 list 粒子，"
+        + "占粒子上限、吃引力和阻尼，但不会自己消失（除非被黑洞或湮灭粒子吃掉）。"
+        + "粒子数到上限时会暂停发射。「套用同类」把每秒/射速同步给所有释放锚点，开关状态各自保留。Del 删除此点。";
+      return;
+    }
+
+    const idx = this.anchors.indexOf(a) + 1;
+    const label = a.mode === "attract" ? "吸引" : a.mode === "repel" ? "排斥" : "爆炸";
+    const color = a.mode === "attract" ? "#6ea8fe" : a.mode === "repel" ? "#ff965a" : "#ff5a78";
+    card.title.textContent = "锚点 " + idx + " / " + this.anchors.length + " · " + label;
+    card.dot.style.background = color;
+    card.dot.style.boxShadow = "0 0 9px " + color;
+    card.period.value = a.period;
+    card.periodV.textContent = (a.period / 1000).toFixed(1) + "s";
+    card.duty.value = Math.round(a.duty * 100);
+    card.dutyV.textContent = Math.round(a.duty * 100) + "%";
+
+    const isBurst = a.mode === "burst";
+    card.power.min = isBurst ? 1 : 0;
+    card.power.max = isBurst ? 40 : 520;
+    card.power.step = isBurst ? 1 : 5;
+    card.powerL.textContent = isBurst ? "爆力" : a.mode === "repel" ? "斥力" : "引力";
+    card.power.value = a.powers[a.mode];
+    card.powerV.textContent = a.powers[a.mode];
+    card.tip.textContent = "只改这一个锚点：每个点有自己的一套力度（吸引/排斥/爆炸各记一份），切换模式不会互相覆盖。"
+      + "「套用同类」把这套参数同步给所有同类型锚点（相位保留）。Del 或下方「删除」删掉此点。";
+
+    card.el.querySelectorAll(".seg .btn").forEach((b) => {
+      b.classList.toggle("on", b.dataset.mode === a.mode);
+    });
+  },
+
+  setPlace(mode) {
+    this.placeMode = this.placeMode === mode ? "" : mode;
+    if (this.placeMode) {
+      this.bhMode = false;
+      this.rayMode = false;
+      this.annMode = false;
+      this.annBhMode = false;
+      this.emitMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    if (!this.placeMode) return;
+    const label = mode === "attract" ? "吸引" : mode === "repel" ? "排斥" : "爆炸";
+    showToast("点击网格放置【" + label + "】锚点，点已有锚点可选中编辑");
+  },
+
+  toggleHidden() {
+    const hidden = !document.body.classList.contains("ui-hidden");
+    // 只收掉"放看不见的锚点"的模式；黑洞 / 湮灭洞 / 光线这类放出来就看得见的事件模式保留，
+    // 这样按 H 之后还能继续点画布加洞（和原来是同一个行为，湮灭洞现在也对齐了）。
+    if (hidden && (this.placeMode || this.annMode || this.emitMode)) {
+      this.placeMode = "";
+      this.annMode = false;
+      this.emitMode = false;
+      this.syncUI();
+    }
+    toggleUI(hidden);
+    // 沉浸模式下锚点不画了，鼠标也不该"知道"那里有东西：立刻收掉悬停态。
+    // 弹层不主动关了 —— 它跟着面板一起隐藏，恢复界面时还是原来的样子和位置。
+    if (hidden) this.clearHover();
+  },
+
+  /** 沉浸模式（H 隐藏界面）：锚点和 UI 都不画，指针事件也要当成空地。 */
+  isBare() {
+    return document.body.classList.contains("ui-hidden");
+  },
+
+  clearHover() {
+    this.hover = null;
+    canvas.classList.remove("hover-anchor");
+    canvas.title = "";
+  },
+
+  /** 光标隐身：只是看不见，指针事件、点击、拖动、选锚点全都照旧。 */
+  toggleCursor() {
+    this.cursorOff = !this.cursorOff;
+    this.syncUI();
+    showToast(this.cursorOff ? "鼠标：已隐身（点击/拖动照常生效，按 C 恢复）" : "鼠标：已显示");
+  },
+
+  modeLabel(mode) {
+    return mode === "attract" ? "吸引" : mode === "repel" ? "排斥" : "爆炸";
+  },
+
+  /**
+   * 一键把一套参数套用到指定类型的锚点。
+   *
+   * `src` 为空：用面板上的「新周期 / 新占空 / 三个力度滑块」（也就是新锚点的默认值）；
+   * 传了 `src`（卡片里选中的锚点）：用它自己的那一套，方便"调好一个，同步同类"。
+   *
+   * 只改 period / duty / powers，**不动 epoch**：各锚点之间的相位差是"波"的来源，
+   * 顺手归零会把整片点阵拉成同一个节拍。
+   */
+  applyBulk(type, src) {
+    const modes = type === "all" ? ["attract", "repel", "burst"] : [type];
+    const targets = this.anchors.filter((a) => modes.includes(a.mode));
+    const label = type === "all" ? "全部" : this.modeLabel(type);
+    if (!targets.length) {
+      showToast("没有【" + label + "】锚点可改");
+      return;
+    }
+
+    const period = src ? src.period : this.period;
+    const duty = src ? src.duty : this.duty;
+    const powerFor = (m) => (src
+      ? src.powers[m]
+      : m === "attract" ? this.force : m === "repel" ? this.repel : this.burstPower);
+
+    for (const a of targets) {
+      a.period = period;
+      a.duty = duty;
+      a.powers[a.mode] = powerFor(a.mode);
+    }
+
+    showToast("已套用 " + targets.length + " 个【" + label + "】锚点 · 周期 "
+      + (period / 1000).toFixed(1) + "s · 占空 " + Math.round(duty * 100) + "%"
+      + (src ? " · 力度同当前选中点" : type === "all" ? " · 力度取各自滑块" : " · 力度 " + powerFor(type)));
+    this.syncUI();
+  },
+
+  /** 湮灭锚点的「套用同类」：只同步每秒生成数与射速，开关状态各自保留。 */
+  applyAnnBulk(src) {
+    for (const a of this.annihilators) {
+      a.rate = src.rate;
+      a.speed = src.speed;
+    }
+    showToast("已套用 " + this.annihilators.length + " 个湮灭锚点 · 每秒 "
+      + src.rate + " 个 · 射速 " + src.speed + "px/s");
+    this.syncUI();
+  },
+
+  /* ======================================================================
+   * 事件一：黑洞
+   * 鼠标单击放置（可以放多个，单点、不拖拽），放置后不自己漂移；
+   * 黑洞之间按 1/r² 互相吸引，靠得够近会合并。引力固定为
+   * 「放置那一刻的最大引力 × 2」，各自 10 秒后蒸发。
+   * 详细参数与调参入口见 docs/EVENTS.md。
+   * ==================================================================== */
+
+  MAX_BH: 5,
+  BH_G: 30000,     // 黑洞互吸的引力常数（粒子用的是另一套 22 系数，别混）
+  BH_DRAG: 0.16,   // 轨道衰减率 /s：把相对质心的速度按这个比例吃掉
+
+  /** 当前场上最强的吸引力（鼠标引力与所有吸引锚点里的最大值）。 */
+  maxPull() {
+    let m = this.force;
+    for (const a of this.anchors) {
+      if (a.mode === "attract") m = Math.max(m, a.powers.attract);
+    }
+    return Math.max(1, m);
+  },
+
+  /** 黑洞模式：左键每点一下放一个，可以连续放；再按 B / Esc 退出。 */
+  toggleBlackholeMode() {
+    this.bhMode = !this.bhMode;
+    if (this.bhMode) {
+      this.placeMode = "";
+      this.rayMode = false;
+      this.annMode = false;
+      this.annBhMode = false;
+      this.emitMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    showToast(this.bhMode
+      ? "黑洞模式：左键单击放置黑洞（最多 " + this.MAX_BH + " 个，B 退出）"
+      : "黑洞模式：关");
+  },
+
+  /** 湮灭黑洞模式：和黑洞 B 一样，左键单击自己选位置；再按 N / Esc 退出。 */
+  toggleAnnBhMode() {
+    this.annBhMode = !this.annBhMode;
+    if (this.annBhMode) {
+      this.placeMode = "";
+      this.bhMode = false;
+      this.rayMode = false;
+      this.annMode = false;
+      this.emitMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    showToast(this.annBhMode
+      ? "湮灭黑洞模式：左键单击放置（最多 " + this.MAX_BH + " 个，N 退出）"
+      : "湮灭黑洞模式：关");
+  },
+
+  /**
+   * 放一个黑洞。
+   *
+   * 寿命 = 当前「洞寿」滑块，**没有出生加成**。想活得更久只有一个办法：吃。
+   * 每有 `BH_FEED`（500）个粒子真正越过事件视界、被置上 `p.absorbed`，
+   * 剩余寿命就 +1 秒（见 simulate 的吸收段）。在光圈里转圈的、被别的黑洞吸住的都不算。
+   *
+   * `kind = "ann"` 时是**湮灭黑洞**：由湮灭粒子压缩形成，吃掉普通粒子（直接消失）、
+   * 吞下湮灭粒子（蒸发时再喷出来），配色换成湮灭粒子的紫。
+   */
+  spawnBlackhole(x, y, kind) {
+    if (this.blackholes.length >= this.MAX_BH) {
+      showToast("黑洞最多 " + this.MAX_BH + " 个");
+      return null;
+    }
+    const cx = x === undefined ? rand(W * 0.3, W * 0.7) : x;
+    const cy = y === undefined ? rand(H * 0.3, H * 0.7) : y;
+    const ann = kind === "ann";
+    const life = this.bhLife;
+
+    // 光圈粒子不在 this.list 里，也不占全局粒子名额：粒子数拉满时黑洞散开仍会多出新粒子
+    const ring = [];
+    const n = 150;
+    for (let i = 0; i < n; i++) {
+      ring.push({
+        ang: rand(0, Math.PI * 2),
+        r: rand(72, 122),
+        // 少量反向公转的粒子，光圈更像一团而不是一个齿轮
+        spin: rand(0.55, 1.15) * (Math.random() < 0.12 ? -1 : 1),
+        hue: ann ? rand(272, 296) : rand(18, 48),   // 湮灭黑洞用湮灭粒子的紫
+        size: rand(0.9, 2.2),
+      });
+    }
+    const power = this.maxPull() * 2;   // 放置瞬间取一次快照：之后拖引力滑块不会改变它
+    const bh = {
+      kind: ann ? "ann" : "normal",
+      x: cx, y: cy,
+      vx: 0, vy: 0,                     // 放下去就停在原地；只有别的黑洞能把它拉动
+      age: 0,
+      life,
+      swallowed: 0,                     // 真正吞进视界的粒子数：每 BH_FEED 个 +1s 剩余寿命
+      eaten: 0,                         // 湮灭黑洞吃进的湮灭粒子数，蒸发时按这个数喷回来
+      power,
+      mass: power,                      // 互相吸引时用质量 = 引力
+      spin: 0,
+      ring,
+    };
+    this.blackholes.push(bh);
+    this.orbitNewBlackhole(bh);
+    showToast((ann ? "湮灭黑洞 +1 · 引力 " : "黑洞 +1 · 引力 ") + Math.round(power) + " · 寿命 "
+      + (life / 1000).toFixed(0) + "s（每吞 " + this.BH_FEED + " 个 +1s）"
+      + " · " + this.blackholes.length + "/" + this.MAX_BH);
+    this.syncUI();
+    return bh;
+  },
+
+  toggleCollapse() {
+    this.collapseOn = !this.collapseOn;
+    this.syncUI();
+    showToast(this.collapseOn
+      ? "坍缩成洞：开 · ≥" + this.COLLAPSE_N + " 个粒子挤压在一起会自发形成黑洞"
+      : "坍缩成洞：关");
+  },
+
+  toggleBhBounce() {
+    this.bhBounce = !this.bhBounce;
+    this.syncUI();
+    showToast(this.bhBounce ? "黑洞边界：反弹" : "黑洞边界：从另一侧出现（和粒子一致）");
+  },
+
+  /**
+   * 压缩检测：把画布切成 80px 的格子，取 3×3 邻域里粒子最多的那一块（约 240px 见方）；
+   * ≥ COLLAPSE_N（1500）个"还没被黑洞吸住"的粒子就算压缩，在邻域质心生成黑洞。
+   *
+   * 普通粒子和湮灭粒子**用同一套规则**各查一次（两者密度都够就各生成一个，
+   * 顺序上先普通后湮灭；冷却和 120px 排重是共享的）。
+   * 这里只决定"要不要自动生成"，不再按粒子数送寿命 —— 寿命的延长是动态的：
+   * 黑洞之后每真正吞进 BH_FEED（500）个粒子，剩余寿命 +1 秒。
+   */
+  checkCollapse(dt) {
+    if (this.collapseCd > 0) this.collapseCd = Math.max(0, this.collapseCd - dt * 1000);
+    if (!this.collapseOn || this.collapseCd > 0) return;
+    if (this.blackholes.length >= this.MAX_BH) return;
+
+    const normalHit = this.findCollapse(this.list);
+    const annHit = normalHit ? null : this.findCollapse(this.annParts);
+    const hit = normalHit || annHit;
+    if (!hit) return;
+
+    this.collapseCd = 3000;
+    const bh = this.spawnBlackhole(hit.x, hit.y, annHit ? "ann" : undefined);
+    if (bh) {
+      showToast((annHit ? "湮灭粒子坍缩成湮灭黑洞 · " : "粒子坍缩成黑洞 · ") + hit.n + " 个粒子 · 寿命 "
+        + (bh.life / 1000).toFixed(0) + "s");
+    }
+  },
+
+  /** 在给定的一组点里找密度最高的一块；不够 COLLAPSE_N 就返回 null。 */
+  findCollapse(points) {
+    if (!points.length) return null;
+
+    const cell = 80;
+    const cols = Math.max(1, Math.ceil(W / cell));
+    const rows = Math.max(1, Math.ceil(H / cell));
+    const cnt = new Int32Array(cols * rows);
+    const sx = new Float64Array(cols * rows);
+    const sy = new Float64Array(cols * rows);
+
+    for (const p of points) {
+      if (p.absorbed) continue;
+      const gx = clamp(Math.floor(p.x / cell), 0, cols - 1);
+      const gy = clamp(Math.floor(p.y / cell), 0, rows - 1);
+      const i = gy * cols + gx;
+      cnt[i]++;
+      sx[i] += p.x;
+      sy[i] += p.y;
+    }
+
+    let best = 0, bx = 0, by = 0;
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        let n = 0, ax = 0, ay = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          const yy = gy + oy;
+          if (yy < 0 || yy >= rows) continue;
+          for (let ox = -1; ox <= 1; ox++) {
+            const xx = gx + ox;
+            if (xx < 0 || xx >= cols) continue;
+            const i = yy * cols + xx;
+            n += cnt[i];
+            ax += sx[i];
+            ay += sy[i];
+          }
+        }
+        if (n > best) { best = n; bx = ax; by = ay; }
+      }
+    }
+
+    if (best < this.COLLAPSE_N) return null;
+    const x = bx / best, y = by / best;
+    // 已有黑洞附近不重复生成；被吸进黑洞的粒子本来就不参与计数
+    if (this.blackholes.some((b) => Math.hypot(b.x - x, b.y - y) < 120)) return null;
+    return { x, y, n: best };
+  },
+
+  /**
+   * 新放下的黑洞不是静止的：它按"绕已有黑洞系统的圆轨道"给一个切向速度，
+   * 同时把反向冲量均摊给已有黑洞（动量守恒），所以两个黑洞会互相绕着转。
+   *
+   * 这只是初始条件：之后由 updateBlackholes 的互吸 + 轨道衰减接管，
+   * 会越转越近，最后合并（见 docs/EVENTS.md「轨道与并合」）。
+   */
+  orbitNewBlackhole(bh) {
+    const others = this.blackholes.filter((b) => b !== bh);
+    if (!others.length) return;
+
+    let M = 0, cx = 0, cy = 0, vx = 0, vy = 0;
+    for (const b of others) {
+      M += b.mass;
+      cx += b.x * b.mass;
+      cy += b.y * b.mass;
+      vx += b.vx * b.mass;
+      vy += b.vy * b.mass;
+    }
+    cx /= M; cy /= M; vx /= M; vy /= M;
+
+    const dx = bh.x - cx, dy = bh.y - cy;
+    const r = Math.max(60, Math.hypot(dx, dy));
+    const ux = dx / r, uy = dy / r;
+    // 逆时针切向：同一场景里的黑洞都朝同一方向转，看起来像同一个系统的旋臂
+    const tx = -uy, ty = ux;
+
+    const total = M + bh.mass;
+    const vrel = Math.sqrt(this.BH_G * total / r);   // 两体圆轨道的相对速度
+    const vNew = vrel * M / total;
+    bh.vx = vx + tx * vNew;
+    bh.vy = vy + ty * vNew;
+
+    // 已有系统的反冲：整体平移，保持它们之间的相对构型
+    const dv = -vrel * bh.mass / total;
+    for (const b of others) {
+      b.vx += tx * dv;
+      b.vy += ty * dv;
+    }
+
+    // 总动量清零，系统质心不会慢慢飘出画面
+    let px = 0, py = 0, mt = 0;
+    for (const b of this.blackholes) {
+      px += b.vx * b.mass;
+      py += b.vy * b.mass;
+      mt += b.mass;
+    }
+    for (const b of this.blackholes) {
+      b.vx -= px / mt;
+      b.vy -= py / mt;
+    }
+  },
+
+  updateBlackholes(dt) {
+    const list = this.blackholes;
+    if (!list.length) return;
+
+    for (const bh of list) {
+      bh.age += dt * 1000;
+      bh.spin += dt;
+    }
+
+    // 黑洞互相吸引：a = G · m_other / r²，质量用各自的引力值；
+    // 这里只算速度，碰撞/合并放到位置更新之后。
+    const G = this.BH_G;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy + 900;
+        const inv = 1 / Math.sqrt(d2);
+        const fa = (G * b.mass) / d2;
+        const fb = (G * a.mass) / d2;
+        a.vx += dx * inv * fa * dt;
+        a.vy += dy * inv * fa * dt;
+        b.vx -= dx * inv * fb * dt;
+        b.vy -= dy * inv * fb * dt;
+      }
+    }
+
+    // 轨道衰减（引力波辐射的玩具近似）：只损耗相对质心的速度，质心保持不动。
+    // 少了它，两个黑洞会一直绕圈而不合并；有了它，轨道越转越小，最后撞在一起。
+    // 单黑洞时质心速度就是它自己，这一步没有影响。
+    if (list.length > 1) {
+      let mt = 0, cvx = 0, cvy = 0;
+      for (const bh of list) {
+        mt += bh.mass;
+        cvx += bh.vx * bh.mass;
+        cvy += bh.vy * bh.mass;
+      }
+      cvx /= mt; cvy /= mt;
+      const keep = 1 - this.BH_DRAG * dt;   // 约 16%/s，两体从 400px 起步约 8 秒并合
+      for (const bh of list) {
+        bh.vx = cvx + (bh.vx - cvx) * keep;
+        bh.vy = cvy + (bh.vy - cvy) * keep;
+      }
+    }
+
+    for (const bh of list) {
+      // 轨道速度可以很快（贴近时几百 px/s），上限放宽到 900，避免被 120 截断成直线
+      const sp = Math.hypot(bh.vx, bh.vy);
+      if (sp > 900) { bh.vx *= 900 / sp; bh.vy *= 900 / sp; }
+      bh.x += bh.vx * dt;
+      bh.y += bh.vy * dt;
+
+      // 边界行为：默认反弹；关掉「边界反弹」后和粒子一样从另一侧出现。
+      // 回卷用 60px 边距（约等于光圈粒子外缘），保证黑洞先完全离开画面再从对面进来。
+      const m = 60;
+      if (this.bhBounce) {
+        if (bh.x < m) { bh.x = m; bh.vx = Math.abs(bh.vx) * 0.6; }
+        if (bh.x > W - m) { bh.x = W - m; bh.vx = -Math.abs(bh.vx) * 0.6; }
+        if (bh.y < m) { bh.y = m; bh.vy = Math.abs(bh.vy) * 0.6; }
+        if (bh.y > H - m) { bh.y = H - m; bh.vy = -Math.abs(bh.vy) * 0.6; }
+      } else {
+        if (bh.x < -m) bh.x = W + m;
+        else if (bh.x > W + m) bh.x = -m;
+        if (bh.y < -m) bh.y = H + m;
+        else if (bh.y > H + m) bh.y = -m;
+      }
+
+      // 光圈：越靠内转得越快（近似开普勒），半径缓慢内落，落到内缘后在外缘重生
+      for (const rp of bh.ring) {
+        rp.ang += rp.spin * dt * (0.6 + 90 / (rp.r + 40));
+        rp.r -= dt * 1.5;
+        if (rp.r < 60) {
+          rp.r = rand(96, 126);
+          rp.ang = rand(0, Math.PI * 2);
+        }
+      }
+    }
+
+    // 每帧最多合并一对（合并中心距 42px，和事件视界半径同量级）。
+    // 不同种类（普通 × 湮灭）撞上不是合并，而是同归于尽 —— 见 annihilateBlackholes。
+    let pair = null;
+    outer:
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < 42) {
+          pair = [list[i], list[j]];
+          break outer;
+        }
+      }
+    }
+    if (pair) {
+      if (pair[0].kind !== pair[1].kind) this.annihilateBlackholes(pair[0], pair[1]);
+      else this.mergeBlackholes(pair[0], pair[1]);
+    }
+
+    // 到期蒸发（合并之后重新扫描，避免遍历时删元素）
+    for (let i = this.blackholes.length - 1; i >= 0; i--) {
+      const bh = this.blackholes[i];
+      if (bh.age >= bh.life) this.evaporateBlackhole(bh);
+    }
+  },
+
+  /** 合并：质量、引力、动量守恒；被两个黑洞吸住的粒子转到新黑洞名下。 */
+  mergeBlackholes(a, b) {
+    const mass = a.mass + b.mass;
+    const x = (a.x * a.mass + b.x * b.mass) / mass;
+    const y = (a.y * a.mass + b.y * b.mass) / mass;
+    const vx = (a.vx * a.mass + b.vx * b.mass) / mass;
+    const vy = (a.vy * a.mass + b.vy * b.mass) / mass;
+
+    // 动态寿命的账要一起并过来：剩下更久的那个说了算，吞进去的计数相加。
+    // 相加后可能跨过 500 的整数倍（比如 300 + 300 = 600），这一段在合并时一次补齐，
+    // 之后继续按 `swallowed % BH_FEED` 触发，计数是连续的。
+    const feed = this.BH_FEED;
+    const swallowed = a.swallowed + b.swallowed;
+    const crossed = Math.floor(swallowed / feed)
+      - Math.floor(a.swallowed / feed) - Math.floor(b.swallowed / feed);
+    const age = Math.min(a.age, b.age);      // 继承更年轻的那份寿命，刚并完不会立刻蒸发
+    const life = age + Math.max(a.life - a.age, b.life - b.age) + crossed * 1000;
+
+    const merged = {
+      kind: a.kind,
+      x, y, vx, vy,
+      age,
+      life,
+      swallowed,
+      eaten: (a.eaten || 0) + (b.eaten || 0),
+      power: a.power + b.power,
+      mass,
+      spin: a.spin + b.spin,
+      ring: a.ring.concat(b.ring).slice(0, 220),
+    };
+
+    for (const p of this.list) {
+      if (p.absorbed === a || p.absorbed === b) p.absorbed = merged;
+    }
+
+    const i = this.blackholes.indexOf(a);
+    if (i >= 0) this.blackholes.splice(i, 1);
+    const j = this.blackholes.indexOf(b);
+    if (j >= 0) this.blackholes.splice(j, 1);
+    this.blackholes.push(merged);
+
+    this.flashes.push({ x, y, age: 0, life: 700, r0: 8, r1: 240, rgb: a.kind === "ann" ? "192,132,252" : undefined });
+    showToast((a.kind === "ann" ? "两个湮灭黑洞合并 · 引力 " : "两个黑洞合并 · 引力 ")
+      + Math.round(merged.power));
+    this.syncUI();
+    return merged;
+  },
+
+  /**
+   * 普通黑洞 × 湮灭黑洞的碰撞：**同归于尽**，双方都不喷出粒子。
+   *
+   * 普通黑洞里存着的普通粒子一起被抹掉（它们本来只是 `absorbed` 暂停），
+   * 湮灭黑洞吞下的湮灭粒子也不会被放出来 —— 这就是"湮灭"的字面意思。
+   */
+  annihilateBlackholes(a, b) {
+    const x = (a.x + b.x) / 2;
+    const y = (a.y + b.y) / 2;
+    let lost = 0;
+    for (const p of this.list) {
+      if (p.absorbed === a || p.absorbed === b) { p.gone = true; lost++; }
+    }
+    if (lost) this.compactList();
+
+    for (const bh of [a, b]) {
+      const i = this.blackholes.indexOf(bh);
+      if (i >= 0) this.blackholes.splice(i, 1);
+    }
+    this.flashes.push({ x, y, age: 0, life: 900, r0: 10, r1: 300, rgb: "192,132,252" });
+    showToast("黑洞 × 湮灭黑洞 → 相互湮灭 · 两者一起消失"
+      + (lost ? " · 顺带抹掉 " + lost + " 个粒子" : ""));
+    this.syncUI();
+  },
+
+  /** 把 list 里带 `gone` 标记的粒子原地删掉（别用 filter，避免每帧建新数组）。 */
+  compactList() {
+    const list = this.list;
+    let w = 0;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.gone) { p.gone = false; continue; }
+      list[w++] = p;
+    }
+    list.length = w;
+    this.syncCountUI();
+  },
+
+  /**
+   * 蒸发 = 一次爆炸。三种粒子各有归宿：
+   * - 场上还没吸进去的：被冲击波推开（和「爆炸」按钮同款）；
+   * - 被这个黑洞吸进奇点的：从中心重新炸出来 —— 不这么做它们会永远消失；
+   * - 光圈粒子：变成普通粒子四散，所以爆炸后场上会比降临前多出这批暖色粒子。
+   */
+  evaporateBlackhole(bh) {
+    const i = this.blackholes.indexOf(bh);
+    if (i < 0) return;
+    this.blackholes.splice(i, 1);
+    const { x, y } = bh;
+
+    this.flashes.push({ x, y, age: 0, life: 900, r0: 12, r1: Math.max(W, H) * 0.55, rgb: bh.kind === "ann" ? "192,132,252" : undefined });
+
+    this.burstAt(x, y, Math.max(16, this.burstPower * 2.2));
+
+    // 湮灭黑洞：不吐普通粒子，把吞下的湮灭粒子（+ 光圈）重新喷成湮灭粒子，
+    // 这些粒子的寿命会**重置**成完整的 ANN_LIFE。
+    if (bh.kind === "ann") {
+      let n = 0;
+      const eat = bh.eaten || 0;
+      for (let k = 0; k < eat; k++) {
+        if (this.addAnnPart(x, y, rand(120, 420), this.ANN_LIFE)) n++;
+      }
+      for (const rp of bh.ring) {
+        if (this.addAnnPart(x + Math.cos(rp.ang) * rp.r, y + Math.sin(rp.ang) * rp.r,
+          rand(60, 260), this.ANN_LIFE)) n++;
+      }
+      this.syncUI();
+      showToast("湮灭黑洞蒸发 · 喷出 " + n + " 个湮灭粒子（寿命重置为 "
+        + (this.ANN_LIFE / 1000).toFixed(0) + "s）");
+      this.collapseCd = Math.max(this.collapseCd, 4000);
+      return;
+    }
+
+    let freed = 0;
+    for (const p of this.list) {
+      if (p.absorbed !== bh) continue;
+      p.absorbed = false;
+      p.hist = null;
+      const a = rand(0, Math.PI * 2);
+      const d = rand(1, 8);
+      const sp = rand(3, 13);
+      p.x = x + Math.cos(a) * d;
+      p.y = y + Math.sin(a) * d;
+      p.vx = Math.cos(a) * sp;
+      p.vy = Math.sin(a) * sp;
+      freed++;
+    }
+
+    // 光圈粒子是纯视觉的，不计入全局粒子数（maxP 只管用户设定的那批）。
+    // 所以这里即使 list 已经拉满也照常把它们放出来，黑洞散掉后画布上会多出新粒子。
+    let ring = 0;
+    for (const rp of bh.ring) {
+      const a = rp.ang;
+      const sp = rand(2.5, 9);
+      const p = this.make(x + Math.cos(a) * rp.r, y + Math.sin(a) * rp.r);
+      p.hue = rp.hue;
+      p.vx = Math.cos(a) * sp;
+      p.vy = Math.sin(a) * sp;
+      this.list.push(p);
+      ring++;
+    }
+
+    this.syncUI();
+    showToast("黑洞蒸发 · " + freed + " 个被吸入的粒子从中心炸开 · " + ring + " 个光圈粒子四散"
+      + (bh.swallowed ? " · 一生吞了 " + bh.swallowed + " 个（+" + (Math.floor(bh.swallowed / this.BH_FEED)) + "s）" : ""));
+    // 刚喷出来的粒子挤在中心但速度很大；给坍缩检测一个冷却，等它们散开再重新判定
+    this.collapseCd = Math.max(this.collapseCd, 4000);
+  },
+
+  /* ======================================================================
+   * 事件二：光线刺入
+   * 在光线模式里按下左键定切入点、拖出方向、松手发射一条光子流；
+   * 光子沿当前引力场转弯（只改方向不改速度），存在 10 秒。
+   * ==================================================================== */
+
+  toggleRayMode() {
+    this.rayMode = !this.rayMode;
+    if (this.rayMode) {
+      this.placeMode = "";
+      this.bhMode = false;
+      this.annMode = false;
+      this.annBhMode = false;
+      this.emitMode = false;
+    }
+    this.rayDrag = null;
+    this.syncUI();
+    showToast(this.rayMode
+      ? "光线模式：左键按下定切入的位置，拖出方向后松手发射（L 退出）"
+      : "光线模式：关");
+  },
+
+  fireRay(x, y, dx, dy) {
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return null;
+    const ray = {
+      pts: [[x, y]],
+      // 折线在哪些下标处"断开"：光线从另一侧绕回来时，不能把跨屏的一条长线画出来
+      breaks: new Set(),
+      dir: { x: dx / len, y: dy / len },
+      speed: this.raySpeed,
+      age: 0,
+      life: 10000,
+      done: false,
+    };
+    this.rays.push(ray);
+    if (this.rays.length > 6) this.rays.shift();
+    showToast("光线刺入 · 速度 " + Math.round(ray.speed) + " px/s · 存在 10 秒");
+    return ray;
+  },
+
+  /**
+   * 逐段推进光线头部。每 4px 采一次样，把加速度里**平行于方向的分量丢掉**，
+   * 只让垂直分量把方向拧一个小角度 —— 光速恒定，弯的是路径（真正的引力透镜也是这样）。
+   */
+  updateRays(dt) {
+    if (!this.rays.length) return;
+    const anchors = this.anchors;
+    let expired = false;
+
+    for (let i = this.rays.length - 1; i >= 0; i--) {
+      const ray = this.rays[i];
+      ray.age += dt * 1000;
+      if (ray.age >= ray.life) { this.rays.splice(i, 1); expired = true; continue; }
+      if (ray.done) continue;
+
+      ray.speed = this.raySpeed;   // 拖「光速」滑块，已经飞出去的光线也一起变
+      const pts = ray.pts;
+      let hx = pts[pts.length - 1][0];
+      let hy = pts[pts.length - 1][1];
+      let dx = ray.dir.x, dy = ray.dir.y;
+      let budget = ray.speed * dt;
+      const step = 4;
+
+      while (budget > 0 && !ray.done) {
+        let ax = 0, ay = 0;
+
+        for (const a of anchors) {
+          if (!a.active || a.mode === "burst") continue;
+          const ddx = a.x - hx, ddy = a.y - hy;
+          const d2 = ddx * ddx + ddy * ddy + 2500;
+          const g = (this.powerOf(a) * 9000) / d2 * (a.mode === "attract" ? 1 : -1);
+          const inv = 1 / Math.sqrt(d2);
+          ax += ddx * inv * g;
+          ay += ddy * inv * g;
+        }
+
+        // 多个黑洞的偏折叠加：光线穿过黑洞群时会被来回拉弯
+        for (const bh of this.blackholes) {
+          const ddx = bh.x - hx, ddy = bh.y - hy;
+          const d2 = ddx * ddx + ddy * ddy + 1400;
+          const g = (bh.power * 9000) / d2;
+          const inv = 1 / Math.sqrt(d2);
+          ax += ddx * inv * g;
+          ay += ddy * inv * g;
+        }
+
+        const along = ax * dx + ay * dy;
+        const px = ax - along * dx;
+        const py = ay - along * dy;
+        // 二维叉积 dir × 垂直加速度 / 速度 = 角速度；画布 y 向下，
+        // 这个符号才让"力源在上方"得到负角速度（光线向上拐）
+        const om = (dx * py - dy * px) / ray.speed;
+        if (om) {
+          const t = om * (step / ray.speed);
+          const c = Math.cos(t), s = Math.sin(t);
+          const ndx = dx * c - dy * s;
+          dy = dx * s + dy * c;
+          dx = ndx;
+        }
+
+        // 用剩余预算截断最后一步，否则每帧都会多走最多 3px，光速会偏快
+        const seg = Math.min(step, budget);
+        hx += dx * seg;
+        hy += dy * seg;
+        budget -= seg;
+
+        // 从另一侧绕回来，和粒子的边界回卷一致；跨屏处记一个断点，
+        // 画的时候在那一段 moveTo，而不是拉一条横穿画面的长线
+        const edge = 24;
+        let wrapped = false;
+        if (hx < -edge) { hx = W + edge; wrapped = true; }
+        else if (hx > W + edge) { hx = -edge; wrapped = true; }
+        if (hy < -edge) { hy = H + edge; wrapped = true; }
+        else if (hy > H + edge) { hy = -edge; wrapped = true; }
+        if (wrapped) {
+          ray.breaks.add(pts.length);
+          pts.push([hx, hy]);
+        }
+
+        if (pts.length > 1200) ray.done = true;
+      }
+
+      // 每帧只记一个点，而且记的是精确头部：子步里"小于 3px 就不记"会让头部
+      // 每帧丢掉最后那一小段，10 秒下来光速会慢 20%。
+      const last = pts[pts.length - 1];
+      if (Math.hypot(hx - last[0], hy - last[1]) >= 1) pts.push([hx, hy]);
+
+      ray.dir.x = dx;
+      ray.dir.y = dy;
+    }
+    if (expired) this.syncHud();
+  },
+
+  updateFlashes(dt) {
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      f.age += dt * 1000;
+      if (f.age >= f.life) this.flashes.splice(i, 1);
+    }
+  },
+
+  /* ======================================================================
+   * 事件三：湮灭锚点
+   *
+   * 放置 → 一个默认关闭的「湮灭锚点」。在卡片里启动它、调每秒生成数与射出速度，
+   * 它就朝随机方向吐「湮灭粒子」：只受阻尼，撞到普通粒子时两者一起消失。
+   * 湮灭粒子是独立的一批（`annParts`），不进 `list`、不占粒子上限；
+   * 只有"撞掉"普通粒子时，粒子数才会真的减少。
+   * ==================================================================== */
+
+  toggleAnnMode() {
+    this.annMode = !this.annMode;
+    if (this.annMode) {
+      this.placeMode = "";
+      this.bhMode = false;
+      this.rayMode = false;
+      this.annBhMode = false;
+      this.emitMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    showToast(this.annMode
+      ? "湮灭锚点模式：左键单击放置（默认关闭，点它可编辑；X 退出）"
+      : "湮灭锚点模式：关");
+  },
+
+  addAnnihilator(x, y) {
+    const a = {
+      kind: "ann",
+      x, y,
+      on: false,              // 默认关闭：需要用户在卡片里手动启动
+      rate: this.annRate,
+      speed: this.annSpeed,
+      emit: 0,                // 发射累加器：按 dt 累加，满 1 个吐一个
+    };
+    this.annihilators.push(a);
+    this.select(a);
+    showToast("湮灭锚点 +1 · 默认关闭 · 点它可开启并调参数");
+    this.syncUI();
+    return a;
+  },
+
+  /** 重置：湮灭锚点回到关闭状态，已经在飞的湮灭粒子直接清空。 */
+  resetAnnihilation() {
+    this.annParts.length = 0;
+    for (const a of this.annihilators) {
+      a.on = false;
+      a.emit = 0;
+    }
+  },
+
+  /* ---------- 释放锚点：往外吐普通粒子 ---------- */
+
+  toggleEmitMode() {
+    this.emitMode = !this.emitMode;
+    if (this.emitMode) {
+      this.placeMode = "";
+      this.bhMode = false;
+      this.rayMode = false;
+      this.annMode = false;
+      this.annBhMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    showToast(this.emitMode
+      ? "释放锚点模式：左键单击放置（默认关闭，点它可编辑；P 退出）"
+      : "释放锚点模式：关");
+  },
+
+  addEmitter(x, y) {
+    const e = {
+      kind: "emit",
+      x, y,
+      on: false,              // 和湮灭锚点一样：放下是关着的
+      rate: this.emitRate,
+      speed: this.emitSpeed,
+      emit: 0,
+    };
+    this.emitters.push(e);
+    this.select(e);
+    showToast("释放锚点 +1 · 默认关闭 · 开启后每秒吐出 " + this.emitRate + " 个基本粒子");
+    this.syncUI();
+    return e;
+  },
+
+  /** 重置：释放锚点回到关闭状态（已经吐出来的粒子属于普通粒子，照常留着）。 */
+  resetEmitters() {
+    for (const e of this.emitters) {
+      e.on = false;
+      e.emit = 0;
+    }
+  },
+
+  isEmit(a) {
+    return !!a && this.emitters.includes(a);
+  },
+
+  removeEmitter(e) {
+    const i = this.emitters.indexOf(e);
+    if (i >= 0) this.emitters.splice(i, 1);
+    if (this.selected === e) this.select(null);
+    showToast("释放锚点已删除");
+    this.syncUI();
+  },
+
+  applyEmitBulk(src) {
+    for (const e of this.emitters) {
+      e.rate = src.rate;
+      e.speed = src.speed;
+    }
+    showToast("已套用 " + this.emitters.length + " 个释放锚点 · 每秒 "
+      + src.rate + " 个 · 射速 " + src.speed + "px/s");
+    this.syncUI();
+  },
+
+  /**
+   * 释放锚点的发射：吐出来的是**真正的普通粒子**（进 `list`、占粒子上限、
+   * 吃引力和阻尼、可以被黑洞/湮灭粒子吃掉，但自己不会过期）。
+   * 粒子数到上限就暂停发射，避免把 maxP 顶穿。
+   */
+  updateEmitters(dt) {
+    const ems = this.emitters;
+    if (!ems.length) return;
+    let added = 0;
+    for (const e of ems) {
+      if (!e.on) { e.emit = 0; continue; }
+      e.emit += e.rate * dt;
+      let budget = 40;                    // 卡顿导致 dt 变大时，别一口气喷几百个
+      while (e.emit >= 1 && budget-- > 0) {
+        e.emit -= 1;
+        if (this.list.length >= this.maxP) { e.emit = 0; break; }
+        const ang = Math.random() * Math.PI * 2;
+        const sp = e.speed / 60;          // px/s → 每帧像素
+        const p = this.make(e.x + Math.cos(ang) * 10, e.y + Math.sin(ang) * 10);
+        p.vx = Math.cos(ang) * sp;
+        p.vy = Math.sin(ang) * sp;
+        this.list.push(p);
+        added++;
+      }
+    }
+    if (added) {
+      this.syncCountUI();
+      this.syncHud();
+    }
+  },
+
+  /**
+   * 造一个湮灭粒子（锚点发射、湮灭黑洞蒸发都用它）。
+   * 速度存的是"每帧多少像素"（和普通粒子的 vx/vy 同一套单位），参数是 px/s，所以除 60。
+   * 达到 MAX_ANN 时返回 null，调用方自己决定要不要停。
+   */
+  addAnnPart(x, y, speed, life) {
+    if (this.annParts.length >= this.MAX_ANN) return null;
+    const ang = Math.random() * Math.PI * 2;
+    const q = {
+      x, y,
+      px: x, py: y,          // 上一帧的位置：拖尾要从这里连到当前位置
+      vx: (Math.cos(ang) * speed) / 60,
+      vy: (Math.sin(ang) * speed) / 60,
+      age: 0,
+      life: life || this.ANN_LIFE,
+    };
+    this.annParts.push(q);
+    return q;
+  },
+
+  /**
+   * 湮灭粒子的推进与碰撞。
+   *
+   * 碰撞用一张 40px 的空间哈希（计数排序进两个 TypedArray，复用缓冲），
+   * 只对"附近 3×3 格"里的普通粒子做距离判断，避免 湮灭粒子 × 全部粒子 的双重循环。
+   * 数组只在需要时重建，粒子数变了才扩容。
+   */
+  updateAnnihilation(dt, k) {
+    const anns = this.annihilators;
+    const parts = this.annParts;
+    if (!anns.some((a) => a.on) && !parts.length) return;
+
+    // 1) 发射
+    for (const a of anns) {
+      if (!a.on) { a.emit = 0; continue; }
+      a.emit += a.rate * dt;
+      // 一帧最多吐 40 个，避免卡顿时 dt 变大导致一口气喷几百个
+      let budget = 40;
+      while (a.emit >= 1 && budget-- > 0) {
+        a.emit -= 1;
+        if (!this.addAnnPart(a.x, a.y, a.speed, this.ANN_LIFE)) { a.emit = 0; break; }
+      }
+    }
+
+    // 2) 推进：和普通粒子吃同一份力源（鼠标 / 吸引锚点 / 黑洞），再乘阻尼；
+    //    撞墙和粒子一样从另一侧出来；进了黑洞视界就算被吞掉。
+    const dampK = Math.pow(this.damp, k);
+    const edge = 24;
+    const src = this.forceSources();
+    const bhs = this.blackholes;
+    const VMAX = 40;          // px/帧：比最大射速（2000/60≈33）高一档，引力可以再推快一点
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const q = parts[i];
+      q.age += dt * 1000;
+      if (q.age >= q.life) { parts.splice(i, 1); continue; }
+
+      for (let j = 0; j < src.length; j++) {
+        const s = src[j];
+        const dx = s.x - q.x, dy = s.y - q.y;
+        const d2 = dx * dx + dy * dy + 1600;
+        const inv = 1 / Math.sqrt(d2);
+        const a = (s.power * 22) / d2 * s.sign;
+        q.vx += dx * inv * a * k;
+        q.vy += dy * inv * a * k;
+      }
+      for (const bh of bhs) {
+        const dx = bh.x - q.x, dy = bh.y - q.y;
+        const d2 = dx * dx + dy * dy + 1600;
+        const d = Math.sqrt(d2);
+        const inv = 1 / d;
+        const ux = dx * inv, uy = dy * inv;
+        const pull = (bh.power * 22) / d2;
+        const swirl = pull * 0.28 * clamp(300 / d, 0, 1.4) * clamp((d - 34) / 90, 0, 1);
+        q.vx += (ux * pull - uy * swirl) * k;
+        q.vy += (uy * pull + ux * swirl) * k;
+        const vr = q.vx * ux + q.vy * uy;
+        const tx = q.vx - vr * ux;
+        const ty = q.vy - vr * uy;
+        const keep = 1 - (d < 140 ? 2.2 : 0.75) * (k / 60);
+        q.vx = ux * vr + tx * keep;
+        q.vy = uy * vr + ty * keep;
+      }
+
+      q.vx *= dampK;
+      q.vy *= dampK;
+      const sp = Math.hypot(q.vx, q.vy);
+      if (sp > VMAX) { q.vx *= VMAX / sp; q.vy *= VMAX / sp; }
+
+      const ox = q.x, oy = q.y;          // 积分前的位置：拖尾从这个点连到当前落点
+      q.x += q.vx * k;
+      q.y += q.vy * k;
+      if (q.x < -edge) q.x = W + edge; else if (q.x > W + edge) q.x = -edge;
+      if (q.y < -edge) q.y = H + edge; else if (q.y > H + edge) q.y = -edge;
+      // 这一帧跨了边界就不要从这头连到那头（否则屏幕上会出现一条横穿的长线）
+      if (Math.abs(q.x - ox) > W / 2 || Math.abs(q.y - oy) > H / 2) {
+        q.px = q.x; q.py = q.y;
+      } else {
+        q.px = ox; q.py = oy;
+      }
+
+      let eaten = false;
+      for (const bh of bhs) {
+        const dx = q.x - bh.x, dy = q.y - bh.y;
+        if (dx * dx + dy * dy < 15 * 15) {
+          // 湮灭黑洞会把这些湮灭粒子"存"起来，等到蒸发时再喷回去；
+          // 普通黑洞只是吞掉（不记录，也不再放出）。
+          if (bh.kind === "ann") {
+            bh.eaten = (bh.eaten || 0) + 1;
+            bh.swallowed++;
+            if (bh.swallowed % this.BH_FEED === 0) bh.life += 1000;
+          }
+          eaten = true;
+          break;
+        }
+      }
+      if (eaten) parts.splice(i, 1);
+    }
+    if (!parts.length) return;
+
+    // 3) 碰撞：建格子（只放"活着"的普通粒子）
+    const list = this.list;
+    const cell = 40;
+    const cols = Math.max(1, Math.ceil((W + edge * 2) / cell));
+    const rows = Math.max(1, Math.ceil((H + edge * 2) / cell));
+    const cells = cols * rows;
+    const grid = this._annGrid && this._annGrid.cells === cells && this._annGrid.cap >= list.length
+      ? this._annGrid
+      : (this._annGrid = {
+        cells,
+        cap: Math.max(256, list.length + 64),
+        start: new Int32Array(cells + 1),
+        items: new Int32Array(Math.max(256, list.length + 64)),
+      });
+    const start = grid.start;
+    const items = grid.items;
+    start.fill(0);
+
+    const colOf = (x) => clamp(Math.floor((x + edge) / cell), 0, cols - 1);
+    const rowOf = (y) => clamp(Math.floor((y + edge) / cell), 0, rows - 1);
+    for (const p of list) {
+      if (p.absorbed) continue;
+      start[rowOf(p.y) * cols + colOf(p.x) + 1]++;
+    }
+    for (let i = 1; i <= cells; i++) start[i] += start[i - 1];
+
+    // 计数排序：把粒子下标塞进扁平数组（用 start 当写指针，写完再还原）
+    const cursor = this._annCursor && this._annCursor.length === cells
+      ? this._annCursor
+      : (this._annCursor = new Int32Array(cells));
+    cursor.set(start.subarray(0, cells));
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.absorbed) continue;
+      items[cursor[rowOf(p.y) * cols + colOf(p.x)]++] = i;
+    }
+
+    // 4) 查表：每个湮灭粒子只看自己所在格和周围一圈
+    const R2 = 5 * 5;
+    let killed = 0;
+    for (let ai = parts.length - 1; ai >= 0; ai--) {
+      const q = parts[ai];
+      const cx = colOf(q.x);
+      const cy = rowOf(q.y);
+      let hit = -1;
+      for (let oy = -1; oy <= 1 && hit < 0; oy++) {
+        const yy = cy + oy;
+        if (yy < 0 || yy >= rows) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const xx = cx + ox;
+          if (xx < 0 || xx >= cols) continue;
+          const ci = yy * cols + xx;
+          for (let t = start[ci]; t < start[ci + 1]; t++) {
+            const p = list[items[t]];
+            if (p.gone) continue;
+            const dx = p.x - q.x, dy = p.y - q.y;
+            if (dx * dx + dy * dy <= R2) { hit = items[t]; break; }
+          }
+          if (hit >= 0) break;
+        }
+      }
+      if (hit < 0) continue;
+
+      const p = list[hit];
+      p.gone = true;
+      killed++;
+      parts.splice(ai, 1);
+      if (this.flashes.length < 240) {
+        this.flashes.push({ x: q.x, y: q.y, age: 0, life: 200, r0: 2, r1: 11, rgb: "192,132,252" });
+      }
+    }
+
+    // 5) 原地压缩，把被湮灭的普通粒子真正从 list 里删掉（粒子数就此下降）
+    if (killed) {
+      let w = 0;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.gone) { p.gone = false; continue; }
+        list[w++] = p;
+      }
+      list.length = w;
+      this.syncCountUI();
+    }
+  },
+
+  /** 重置 / 离开场景时清掉事件，顺便把被吸住的粒子放回来（它们只是暂停了，不是死了）。 */
+  cancelEvents() {
+    this.blackholes.length = 0;
+    this.flashes.length = 0;
+    this.rays.length = 0;
+    this.rayDrag = null;
+    for (const p of this.list) {
+      p.absorbed = false;
+      p.hist = null;
+    }
+  },
+
+  tickAnchors() {
+    for (const a of this.anchors) {
+      const on = this.cycle(a) < a.period * a.duty;
+      if (on && !a.active && a.mode === "burst") this.burstAt(a.x, a.y, a.powers.burst);
+      a.active = on;
+      a.warm = on ? Math.min(1, a.warm + 0.18) : 0;
+    }
+  },
+
+  /** 重置：粒子重新播种，锚点不删除，而是全部归零、一起从此刻重新计时。事件一并清场。 */
+  restartAll() {
+    this.cancelEvents();
+    // 湮灭锚点 / 释放锚点：回到关闭状态；在飞的湮灭粒子清空（锚点本身保留）
+    this.resetAnnihilation();
+    this.resetEmitters();
+    const t = this.time;
+    for (const a of this.anchors) {
+      a.epoch = t;
+      a.active = false;
+      a.warm = 0;
+    }
+    const parts = [];
+    if (this.anchors.length) parts.push(this.anchors.length + " 个锚点同步重启");
+    if (this.annihilators.length) parts.push(this.annihilators.length + " 个湮灭锚点已关闭");
+    if (this.emitters.length) parts.push(this.emitters.length + " 个释放锚点已关闭");
+    showToast(parts.length ? "已重置 · " + parts.join(" · ") : "已重置");
+  },
+
+  mount(panel, signal) {
+    const q = (id) => panel.querySelector(id);
+    const ui = this.ui = {
+      force: q("#pForce"), forceV: q("#pForceV"),
+      repel: q("#pRepelF"), repelV: q("#pRepelFV"),
+      burstF: q("#pBurstF"), burstFV: q("#pBurstFV"),
+      damp: q("#pDamp"), dampV: q("#pDampV"),
+      count: q("#pCount"), countV: q("#pCountV"), maxP: q("#pMaxP"),
+      grid: q("#pGrid"), mouse: q("#pMouse"), cursor: q("#pCursor"),
+      colorMode: q("#pColorMode"), customWrap: q("#pCustomWrap"),
+      colorA: q("#pColorA"), colorB: q("#pColorB"),
+      pa: q("#pPlaceA"), pr: q("#pPlaceR"), pb: q("#pPlaceB"),
+      period: q("#pPeriod"), periodV: q("#pPeriodV"),
+      duty: q("#pDuty"), dutyV: q("#pDutyV"),
+      bulkType: q("#pBulkType"), bulkGo: q("#pBulkGo"),
+      blackhole: q("#pBlackhole"), annHole: q("#pAnnHole"), ray: q("#pRay"), ann: q("#pAnn"), emit: q("#pEmit"),
+      bhLife: q("#pBhLife"), bhLifeV: q("#pBhLifeV"), collapse: q("#pCollapse"),
+      bhBounce: q("#pBhBounce"),
+      bhOpacity: q("#pBhOpacity"), bhOpacityV: q("#pBhOpacityV"),
+      raySpeed: q("#pRaySpeed"), raySpeedV: q("#pRaySpeedV"),
+    };
+
+    // 上限是动态的：切回这个玩具时，滑块和输入框都对齐当前 maxP
+    ui.count.max = String(this.maxP);
+    ui.maxP.value = String(this.maxP);
+    if (+ui.count.value > this.maxP) ui.count.value = String(this.maxP);
+
+    // 配色：把下拉和两个颜色框对齐当前状态
+    ui.colorMode.value = this.colorMode;
+    ui.colorA.value = this.colorA;
+    ui.colorB.value = this.colorB;
+    ui.customWrap.style.display = this.colorMode === "custom" ? "" : "none";
+
+    ui.force.addEventListener("input", () => {
+      this.force = +ui.force.value;
+      ui.forceV.textContent = ui.force.value;
+    }, { signal });
+
+    ui.repel.addEventListener("input", () => {
+      this.repel = +ui.repel.value;
+      ui.repelV.textContent = ui.repel.value;
+    }, { signal });
+
+    ui.burstF.addEventListener("input", () => {
+      this.burstPower = +ui.burstF.value;
+      ui.burstFV.textContent = ui.burstF.value;
+    }, { signal });
+
+    ui.damp.addEventListener("input", () => {
+      this.damp = +ui.damp.value / 1000;
+      ui.dampV.textContent = this.damp.toFixed(3).slice(1);
+    }, { signal });
+
+    ui.count.addEventListener("input", () => {
+      const n = +ui.count.value;
+      ui.countV.textContent = n;
+      this.count(n);
+      this.syncUI();
+    }, { signal });
+
+    // 上限用 change（回车/失焦才生效），避免一边输入一边把粒子裁掉
+    ui.maxP.addEventListener("change", () => {
+      const { maxP, trimmed } = this.setMaxP(ui.maxP.value);
+      ui.countV.textContent = ui.count.value;
+      showToast(trimmed
+        ? "粒子上限 " + maxP + " · 裁掉多出来的 " + trimmed + " 个"
+        : "粒子上限 " + maxP + (maxP > 20000 ? " · 这个量级会掉帧" : ""));
+    }, { signal });
+
+    q("#pBurst").addEventListener("click", () => {
+      this.burstAt(W / 2, H / 2, this.burstPower);
+      showToast("中心爆炸 · 力度 " + this.burstPower);
+    }, { signal });
+
+    q("#pReset").addEventListener("click", () => {
+      this.seed(+ui.count.value);
+      this.restartAll();
+      this.syncUI();
+    }, { signal });
+
+    ui.grid.addEventListener("click", () => {
+      this.gridOn = !this.gridOn;
+      this.syncUI();
+      showToast(this.gridOn ? "网格：吸附到 " + this.GRID + "px 节点" : "网格：关");
+    }, { signal });
+
+    ui.mouse.addEventListener("click", () => {
+      this.mouseOn = !this.mouseOn;
+      this.syncUI();
+      showToast(this.mouseOn ? "鼠标操作：开" : "鼠标操作：关");
+    }, { signal });
+
+    ui.cursor.addEventListener("click", () => this.toggleCursor(), { signal });
+
+    ui.colorMode.addEventListener("change", () => this.setColorMode(ui.colorMode.value), { signal });
+    ui.colorA.addEventListener("input", () => {
+      this.colorA = ui.colorA.value;
+      this._pal = null;
+      if (this.colorMode === "custom") {
+        for (const p of this.list) p.hue = this.pickHue();
+      }
+    }, { signal });
+    ui.colorB.addEventListener("input", () => {
+      this.colorB = ui.colorB.value;
+      this._pal = null;
+      if (this.colorMode === "custom") {
+        for (const p of this.list) p.hue = this.pickHue();
+      }
+    }, { signal });
+
+    ui.pa.addEventListener("click", () => this.setPlace("attract"), { signal });
+    ui.pr.addEventListener("click", () => this.setPlace("repel"), { signal });
+    ui.pb.addEventListener("click", () => this.setPlace("burst"), { signal });
+
+    q("#pClearA").addEventListener("click", () => {
+      this.anchors.length = 0;
+      this.select(null);
+      this.syncUI();
+      showToast("锚点已清空");
+    }, { signal });
+
+    ui.period.addEventListener("input", () => {
+      this.period = +ui.period.value;
+      ui.periodV.textContent = (this.period / 1000).toFixed(1) + "s";
+    }, { signal });
+
+    ui.duty.addEventListener("input", () => {
+      this.duty = +ui.duty.value / 100;
+      ui.dutyV.textContent = ui.duty.value + "%";
+    }, { signal });
+
+    ui.bulkGo.addEventListener("click", () => this.applyBulk(ui.bulkType.value), { signal });
+
+    ui.blackhole.addEventListener("click", () => this.toggleBlackholeMode(), { signal });
+    ui.annHole.addEventListener("click", () => this.toggleAnnBhMode(), { signal });
+    ui.emit.addEventListener("click", () => this.toggleEmitMode(), { signal });
+    ui.collapse.addEventListener("click", () => this.toggleCollapse(), { signal });
+    ui.bhBounce.addEventListener("click", () => this.toggleBhBounce(), { signal });
+    ui.bhOpacity.value = this.bhOpacity;
+    ui.bhOpacityV.textContent = Math.round(this.bhOpacity * 100) + "%";
+    ui.bhOpacity.addEventListener("input", () => {
+      this.bhOpacity = +ui.bhOpacity.value;
+      ui.bhOpacityV.textContent = Math.round(this.bhOpacity * 100) + "%";
+    }, { signal });
+    ui.bhLife.addEventListener("input", () => {
+      // 只改之后的默认寿命；已经在场上的黑洞保存的是自己的 life，不会被动到
+      this.bhLife = +ui.bhLife.value * 1000;
+      ui.bhLifeV.textContent = ui.bhLife.value + "s";
+    }, { signal });
+    ui.ray.addEventListener("click", () => this.toggleRayMode(), { signal });
+    ui.ann.addEventListener("click", () => this.toggleAnnMode(), { signal });
+    ui.raySpeed.addEventListener("input", () => {
+      this.raySpeed = +ui.raySpeed.value;
+      ui.raySpeedV.textContent = ui.raySpeed.value;
+      for (const r of this.rays) r.speed = this.raySpeed;
+    }, { signal });
+
+    q("#pHide").addEventListener("click", () => this.toggleHidden(), { signal });
+
+    const preset = q("#pPreset");
+    preset.addEventListener("change", () => {
+      if (preset.value) this.addPreset(preset.value);
+      preset.value = "";
+    }, { signal });
+
+    // 单个锚点的检查器：选中哪个就只改哪个
+    const cardEl = this.ensureCard();
+    this.card = {
+      el: cardEl,
+      title: cardEl.querySelector("#acTitle"),
+      dot: cardEl.querySelector("#acDot"),
+      anchorBody: cardEl.querySelector("#acAnchorBody"),
+      annBody: cardEl.querySelector("#acAnnBody"),
+      annOn: cardEl.querySelector("#acAnnOn"),
+      annRate: cardEl.querySelector("#acAnnRate"),
+      annRateV: cardEl.querySelector("#acAnnRateV"),
+      annSpeed: cardEl.querySelector("#acAnnSpeed"),
+      annSpeedV: cardEl.querySelector("#acAnnSpeedV"),
+      emitBody: cardEl.querySelector("#acEmitBody"),
+      emitOn: cardEl.querySelector("#acEmitOn"),
+      emitRate: cardEl.querySelector("#acEmitRate"),
+      emitRateV: cardEl.querySelector("#acEmitRateV"),
+      emitSpeed: cardEl.querySelector("#acEmitSpeed"),
+      emitSpeedV: cardEl.querySelector("#acEmitSpeedV"),
+      restart: cardEl.querySelector("#acRestart"),
+      tip: cardEl.querySelector("#acTip"),
+      period: cardEl.querySelector("#acPeriod"),
+      periodV: cardEl.querySelector("#acPeriodV"),
+      duty: cardEl.querySelector("#acDuty"),
+      dutyV: cardEl.querySelector("#acDutyV"),
+      power: cardEl.querySelector("#acPower"),
+      powerL: cardEl.querySelector("#acPowerL"),
+      powerV: cardEl.querySelector("#acPowerV"),
+    };
+
+    cardEl.querySelectorAll(".seg .btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        const a = this.selected;
+        if (!a) return;
+        a.mode = b.dataset.mode;
+        a.active = false;
+        this.syncCard();
+      }, { signal });
+    });
+
+    this.card.period.addEventListener("input", () => {
+      const a = this.selected;
+      if (!a) return;
+      a.period = +this.card.period.value;
+      this.syncCard();
+    }, { signal });
+
+    this.card.duty.addEventListener("input", () => {
+      const a = this.selected;
+      if (!a) return;
+      a.duty = +this.card.duty.value / 100;
+      this.syncCard();
+    }, { signal });
+
+    this.card.power.addEventListener("input", () => {
+      const a = this.selected;
+      if (!a) return;
+      a.powers[a.mode] = +this.card.power.value;
+      this.syncCard();
+    }, { signal });
+
+    // —— 湮灭锚点的三个控件（和上面共用同一张卡片，只是换了一块内容） ——
+    this.card.annOn.addEventListener("click", () => {
+      const a = this.selected;
+      if (!this.isAnn(a)) return;
+      a.on = !a.on;
+      a.emit = 0;
+      this.syncCard();
+      this.syncUI();
+      showToast(a.on ? "湮灭锚点：启动 · 每秒 " + a.rate + " 个" : "湮灭锚点：关闭（已有的湮灭粒子会留到消散）");
+    }, { signal });
+
+    this.card.annRate.addEventListener("input", () => {
+      const a = this.selected;
+      if (!this.isAnn(a)) return;
+      a.rate = +this.card.annRate.value;
+      this.syncCard();
+    }, { signal });
+
+    this.card.annSpeed.addEventListener("input", () => {
+      const a = this.selected;
+      if (!this.isAnn(a)) return;
+      a.speed = +this.card.annSpeed.value;
+      this.syncCard();
+    }, { signal });
+
+    // —— 释放锚点的三个控件 ——
+    this.card.emitOn.addEventListener("click", () => {
+      const e = this.selected;
+      if (!this.isEmit(e)) return;
+      e.on = !e.on;
+      e.emit = 0;
+      this.syncCard();
+      this.syncUI();
+      showToast(e.on
+        ? "释放锚点：启动 · 每秒 " + e.rate + " 个基本粒子"
+        : "释放锚点：关闭（已经吐出来的粒子照常留着）");
+    }, { signal });
+
+    this.card.emitRate.addEventListener("input", () => {
+      const e = this.selected;
+      if (!this.isEmit(e)) return;
+      e.rate = +this.card.emitRate.value;
+      this.syncCard();
+    }, { signal });
+
+    this.card.emitSpeed.addEventListener("input", () => {
+      const e = this.selected;
+      if (!this.isEmit(e)) return;
+      e.speed = +this.card.emitSpeed.value;
+      this.syncCard();
+    }, { signal });
+
+    cardEl.querySelector("#acClose").addEventListener("click", () => this.select(null), { signal });
+
+    cardEl.querySelector("#acDelete").addEventListener("click", () => {
+      if (!this.selected) return;
+      if (this.isAnn(this.selected)) this.removeAnnihilator(this.selected);
+      else if (this.isEmit(this.selected)) this.removeEmitter(this.selected);
+      else this.removeAnchor(this.selected);
+    }, { signal });
+
+    cardEl.querySelector("#acSame").addEventListener("click", () => {
+      const a = this.selected;
+      if (!a) return;
+      if (this.isAnn(a)) this.applyAnnBulk(a);
+      else if (this.isEmit(a)) this.applyEmitBulk(a);
+      else this.applyBulk(a.mode, a);
+    }, { signal });
+
+    cardEl.querySelector("#acRestart").addEventListener("click", () => {
+      const a = this.selected;
+      if (!a) return;
+      a.epoch = this.time;
+      a.active = false;
+      a.warm = 0;
+      showToast("这个锚点已从此刻重新计时");
+    }, { signal });
+
+    // 四个「▾」弹层：各自独立开关，**不再因为点画布而自动收起**
+    // （放完黑洞/锚点常常还要接着调参数，自动关掉反而多了两步）。
+    // 长按弹层空白处可以拖动；关掉后再点开，位置还在原处。
+    const pops = Array.from(panel.querySelectorAll(".pop"));
+    const popBtns = Array.from(panel.querySelectorAll(".popbtn"));
+
+    const clampPopIntoView = (pop) => {
+      if (!pop.style.left) return;
+      const pr = panel.getBoundingClientRect();
+      let left = parseFloat(pop.style.left);
+      let top = parseFloat(pop.style.top);
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+      left = clamp(left, 8 - pr.left, innerWidth - pop.offsetWidth - 8 - pr.left);
+      top = clamp(top, 8 - pr.top, innerHeight - pop.offsetHeight - 8 - pr.top);
+      pop.style.left = left + "px";
+      pop.style.top = top + "px";
+    };
+
+    // 收起所有弹层；返回"刚才是否有开着的"（Esc 用它决定要不要继续处理）
+    const closePops = () => {
+      let any = false;
+      for (const p of pops) {
+        if (p.classList.contains("open")) any = true;
+        p.classList.remove("open");
+      }
+      for (const b of popBtns) b.classList.remove("on");
+      return any;
+    };
+    this._closePops = closePops;
+
+    for (const b of popBtns) {
+      b.addEventListener("click", () => {
+        const pop = panel.querySelector("#" + b.dataset.pop);
+        if (!pop) return;
+        const open = !pop.classList.contains("open");
+        pop.classList.toggle("open", open);
+        b.classList.toggle("on", open);
+        if (!open) return;
+        // 第一次打开且已经开着别的弹层：错开一点，免得叠在一起
+        if (!pop.style.left) {
+          const others = pops.filter((p) => p !== pop && p.classList.contains("open")).length;
+          if (others) {
+            const r = pop.getBoundingClientRect();
+            const pr = panel.getBoundingClientRect();
+            pop.style.bottom = "auto";
+            pop.style.transform = "none";
+            pop.style.left = r.left - pr.left + 26 * others + "px";
+            pop.style.top = r.top - pr.top - 18 * others + "px";
+          }
+        }
+        clampPopIntoView(pop);
+      }, { signal });
+    }
+
+    // 长按（220ms）非控件区域 → 拖动弹层；短按/滑动不会误触
+    for (const pop of pops) {
+      pop.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("button, input, select, label, option, textarea")) return;
+        const pr = panel.getBoundingClientRect();
+        const r = pop.getBoundingClientRect();
+        const sx = e.clientX, sy = e.clientY;
+        const baseLeft = r.left - pr.left;
+        const baseTop = r.top - pr.top;
+        let armed = false;
+        const timer = setTimeout(() => {
+          armed = true;
+          pop.classList.add("dragging");
+          pop.style.bottom = "auto";
+          pop.style.transform = "none";
+          pop.style.left = baseLeft + "px";
+          pop.style.top = baseTop + "px";
+        }, 220);
+        const stop = () => {
+          clearTimeout(timer);
+          pop.classList.remove("dragging");
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", stop);
+          window.removeEventListener("pointercancel", stop);
+        };
+        const move = (ev) => {
+          if (!armed) {
+            // 还没到"长按"，一动就当成普通点击/滑动，取消拖动准备
+            if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) stop();
+            return;
+          }
+          pop.style.left = baseLeft + (ev.clientX - sx) + "px";
+          pop.style.top = baseTop + (ev.clientY - sy) + "px";
+          clampPopIntoView(pop);
+        };
+        window.addEventListener("pointermove", move, { signal });
+        window.addEventListener("pointerup", stop, { signal });
+        window.addEventListener("pointercancel", stop, { signal });
+      }, { signal });
+    }
+
+    window.addEventListener("resize", () => {
+      for (const p of pops) clampPopIntoView(p);
+    }, { signal });
+
+    this.syncUI();
+  },
+
+  syncUI() {
+    const ui = this.ui;
+    if (!ui) return;
+    ui.grid.classList.toggle("on", this.gridOn);
+    ui.mouse.classList.toggle("on", this.mouseOn);
+    ui.cursor.classList.toggle("on", this.cursorOff);
+    ui.ray.classList.toggle("on", this.rayMode);
+    ui.blackhole.classList.toggle("on", this.bhMode);
+    ui.ann.classList.toggle("on", this.annMode);
+    ui.annHole.classList.toggle("on", this.annBhMode);
+    ui.emit.classList.toggle("on", this.emitMode);
+    if (ui.colorMode) {
+      ui.colorMode.value = this.colorMode;
+      ui.customWrap.style.display = this.colorMode === "custom" ? "" : "none";
+    }
+    ui.collapse.classList.toggle("on", this.collapseOn);
+    ui.bhBounce.classList.toggle("on", this.bhBounce);
+    ui.pa.classList.toggle("on", this.placeMode === "attract");
+    ui.pr.classList.toggle("on", this.placeMode === "repel");
+    ui.pb.classList.toggle("on", this.placeMode === "burst");
+    canvas.classList.toggle("aim-cursor",
+      !!this.placeMode || this.rayMode || this.bhMode || this.annMode || this.annBhMode || this.emitMode);
+    // 光标隐身是独立开关：只是把 cursor 藏起来，不改变任何指针行为
+    canvas.classList.toggle("no-cursor",
+      this.cursorOff || (!this.mouseOn && !this.placeMode && !this.rayMode && !this.bhMode
+        && !this.annMode && !this.annBhMode && !this.emitMode));
+
+    this.syncHud();
+    this.syncCard();
+    this.syncCountUI();
+  },
+
+  /** HUD 每帧刷新（黑洞倒计时 / 光线条数），所以和 syncUI 拆开，避免每帧重建卡片 DOM。 */
+  syncHud() {
+    const bits = ["粒子 " + this.list.length + "/" + this.maxP];
+    if (this.gridOn) bits.push("网格 " + this.GRID + "px");
+    if (this.anchors.length) bits.push("锚点 " + this.anchors.length);
+    if (this.cursorOff) bits.push("鼠标隐身");
+    if (this.rayMode) bits.push("光线模式");
+    if (this.bhMode) bits.push("黑洞模式");
+    if (this.collapseOn) bits.push("坍缩开");
+    const bhs = this.blackholes;
+    if (bhs.length) {
+      // 整秒显示：字符串每秒只变一次，HUD 的 innerHTML 就不会每帧都触发
+      let left = Infinity, fed = 0, norm = 0, ann = 0;
+      for (const b of bhs) {
+        left = Math.min(left, b.life - b.age);
+        fed += b.swallowed;
+        if (b.kind === "ann") ann++; else norm++;
+      }
+      const name = ann && norm ? "洞" : ann ? "湮灭洞" : "黑洞";
+      bits.push(name + " ×" + bhs.length + " · " + Math.max(0, Math.ceil(left / 1000)) + "s");
+      if (fed) bits.push("已吞 " + fed);
+    }
+    if (this.rays.length) bits.push("光线 " + this.rays.length);
+    const anns = this.annihilators;
+    if (anns.length) {
+      const on = anns.filter((a) => a.on).length;
+      bits.push("湮灭点 ×" + anns.length + (on ? "（开 " + on + "）" : ""));
+      if (this.annParts.length) bits.push("湮灭粒子 " + this.annParts.length);
+    }
+    const ems = this.emitters;
+    if (ems.length) {
+      const on = ems.filter((e) => e.on).length;
+      bits.push("释放点 ×" + ems.length + (on ? "（开 " + on + "）" : ""));
+    }
+    const active = this.anchors.length || this.gridOn || this.cursorOff || this.rayMode || this.bhMode
+      || this.annMode || this.annBhMode || this.emitMode
+      || this.collapseOn || bhs.length || this.rays.length || anns.length || ems.length;
+    const text = active ? bits.join(" · ") : "";
+    if (text !== this._hudText) {
+      this._hudText = text;
+      hud(text);
+    }
+  },
+
+  enter(signal) {
+    if (!this.list.length) this.seed(1100);
+    this.time = 0;
+    this._hudText = null;   // 别的玩具可能改过 HUD，进场景时强制重写一次
+    this.syncUI();
+
+    const at = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+
+    canvas.addEventListener("pointermove", (e) => {
+      const p = at(e);
+      const s = this.snap(p.x, p.y);
+      this.aim.x = s.x; this.aim.y = s.y;
+      this.target.x = s.x; this.target.y = s.y;
+      this.hasPointer = true;
+      if (this.rayDrag) {
+        this.rayDrag.x1 = p.x;
+        this.rayDrag.y1 = p.y;
+        this.hover = null;
+        canvas.classList.remove("hover-anchor");
+        return;
+      }
+      if (this.bhMode) {
+        this.hover = null;
+        canvas.classList.remove("hover-anchor");
+        return;
+      }
+      // 沉浸模式：锚点不可见，悬停也应当无感（不换光标、不出提示）
+      if (this.isBare()) {
+        this.clearHover();
+        return;
+      }
+      this.hover = this.hitPointer(p.x, p.y);
+      canvas.classList.toggle("hover-anchor", !!this.hover);
+      canvas.title = this.hover ? "点击编辑这个锚点（Del 删除）" : "";
+    }, { signal });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      const p = at(e);
+
+      // 黑洞模式：单击一个点就放一个，不需要拖拽
+      if (this.bhMode) {
+        if (e.button !== 0) return;
+        this.spawnBlackhole(p.x, p.y);
+        this.target.sign = 0;
+        return;
+      }
+
+      // 湮灭黑洞模式：和黑洞 B 一样，单击自己选位置
+      if (this.annBhMode) {
+        if (e.button !== 0) return;
+        this.spawnBlackhole(p.x, p.y, "ann");
+        this.target.sign = 0;
+        return;
+      }
+
+      // 释放锚点模式：单击放置；点已有锚点就选中它去编辑
+      if (this.emitMode) {
+        if (e.button !== 0) return;
+        const hit = this.hitPointer(p.x, p.y);
+        if (hit) this.select(hit);
+        else {
+          const s = this.snap(p.x, p.y);
+          this.addEmitter(s.x, s.y);
+        }
+        this.target.sign = 0;
+        return;
+      }
+
+      // 湮灭锚点模式：同样是单击放置；点已有锚点就选中它去编辑
+      if (this.annMode) {
+        if (e.button !== 0) return;
+        const hit = this.hitPointer(p.x, p.y);
+        if (hit) this.select(hit);
+        else {
+          const s = this.snap(p.x, p.y);
+          this.addAnnihilator(s.x, s.y);
+        }
+        this.target.sign = 0;
+        return;
+      }
+
+      // 光线模式优先级最高：左键按下 = 切入点，后面的移动 = 方向
+      if (this.rayMode) {
+        if (e.button !== 0) return;
+        this.rayDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        this.target.sign = 0;
+        return;
+      }
+
+      if (this.placeMode) {
+        const hit = this.hitPointer(p.x, p.y);
+        if (hit) {
+          // 放置模式下点已有锚点也是选中编辑，不再误删（删除走 Del / 卡片按钮）
+          this.select(hit);
+          showToast("已选中锚点 · 可在这里改参数，Del 删除");
+        } else {
+          const s = this.snap(p.x, p.y);
+          this.addAnchor(s.x, s.y, this.placeMode);
+        }
+        this.syncUI();
+        return;
+      }
+
+      const s = this.snap(p.x, p.y);
+      this.target.x = s.x; this.target.y = s.y;
+      this.hasPointer = true;
+
+      // 非放置模式：点中锚点 = 选中它（单独编辑 / 删除），不施加力。
+      // 沉浸模式下锚点看不见，左键一律当成空地：照样施力，不会静默选中被隐藏的锚点。
+      if (e.button === 0 && !this.isBare()) {
+        const hit = this.hitPointer(p.x, p.y);
+        if (hit) {
+          this.select(hit);
+          return;
+        }
+        if (this.selected) this.select(null);
+      }
+
+      this.target.sign = e.button === 2 ? -1 : 1;
+    }, { signal });
+
+    canvas.addEventListener("pointerup", () => {
+      if (this.rayDrag) {
+        const d = this.rayDrag;
+        const dx = d.x1 - d.x0, dy = d.y1 - d.y0;
+        if (Math.hypot(dx, dy) >= 12) this.fireRay(d.x0, d.y0, dx, dy);
+        else showToast("光线：拖出一段方向再松手（太短，取消了）");
+        this.rayDrag = null;
+        return;
+      }
+      this.target.sign = 0;
+    }, { signal });
+
+    canvas.addEventListener("pointerleave", () => {
+      this.target.sign = 0;
+      this.rayDrag = null;
+      this.hasPointer = false;
+      this.hover = null;
+      canvas.title = "";
+    }, { signal });
+
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault(), { signal });
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const n = clamp(this.list.length + (e.deltaY > 0 ? -200 : 200), 200, this.maxP);
+      this.count(n);
+      if (this.ui) {
+        this.ui.count.value = n;
+        this.ui.countV.textContent = n;
+      }
+      this.syncUI();
+    }, { passive: false, signal });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        this.burstAt(W / 2, H / 2, this.burstPower);
+        return;
+      }
+
+      const k = e.key.toLowerCase();
+      if (k === "g") {
+        this.gridOn = !this.gridOn;
+        this.syncUI();
+        showToast(this.gridOn ? "网格：吸附到 " + this.GRID + "px 节点" : "网格：关");
+      } else if (k === "m") {
+        this.mouseOn = !this.mouseOn;
+        this.syncUI();
+        showToast(this.mouseOn ? "鼠标操作：开" : "鼠标操作：关");
+      } else if (k === "c") {
+        this.toggleCursor();
+      } else if (k === "b" && !e.repeat) {
+        this.toggleBlackholeMode();
+      } else if (k === "t" && !e.repeat) {
+        this.toggleCollapse();
+      } else if (k === "l" && !e.repeat) {
+        this.toggleRayMode();
+      } else if (k === "x" && !e.repeat) {
+        this.toggleAnnMode();
+      } else if (k === "n" && !e.repeat) {
+        this.toggleAnnBhMode();
+      } else if (k === "p" && !e.repeat) {
+        this.toggleEmitMode();
+      } else if (k === "h") {
+        this.toggleHidden();
+      } else if (k === "1") this.setPlace("attract");
+      else if (k === "2") this.setPlace("repel");
+      else if (k === "3") this.setPlace("burst");
+      else if (e.key === "Delete" || e.key === "Backspace") {
+        if (!this.selected) return;
+        if (this.isAnn(this.selected)) this.removeAnnihilator(this.selected);
+        else if (this.isEmit(this.selected)) this.removeEmitter(this.selected);
+        else this.removeAnchor(this.selected);
+      } else if (k === "0" || e.key === "Escape") {
+        // 有弹层开着就只收弹层，不要顺手把放置模式也退掉
+        if (this._closePops && this._closePops()) return;
+        if (this.rayDrag) this.rayDrag = null;
+        else if (this.bhMode) this.toggleBlackholeMode();
+        else if (this.rayMode) this.toggleRayMode();
+        else if (this.annMode) this.toggleAnnMode();
+        else if (this.annBhMode) this.toggleAnnBhMode();
+        else if (this.emitMode) this.toggleEmitMode();
+        else if (this.placeMode) { this.placeMode = ""; this.syncUI(); }
+        else if (this.selected) this.select(null);
+      }
+    }, { signal });
+  },
+
+  exit() {
+    this.target.sign = 0;
+    this.hover = null;
+    this.placeMode = "";
+    this.rayMode = false;
+    this.bhMode = false;
+    this.annMode = false;
+    this.annBhMode = false;
+    this.emitMode = false;
+    if (this._closePops) this._closePops();
+    this.cancelEvents();
+    this.select(null);
+    canvas.classList.remove("aim-cursor", "no-cursor", "hover-anchor");
+  },
+
+  /**
+   * 画布尺寸变了，把场景按同一比例搬到新尺寸上。
+   *
+   * 坐标是画布内的像素，画布一变（隐藏界面、拖窗口）它们不会自己跟着走，
+   * 于是"中心点"看起来就漂了。按 x/y 各自的比例缩放，等于让场景随画布伸缩：
+   * 原来在 50% 处的点在新的 50% 处，中心永远还是中心，构图不会被挤到一边。
+   */
+  remapToStage() {
+    const prev = this.layout;
+    this.layout = { w: W, h: H };
+    if (!prev || prev.w < 2 || prev.h < 2) return;
+    if (prev.w === W && prev.h === H) return;
+
+    const sx = W / prev.w;
+    const sy = H / prev.h;
+
+    for (const p of this.list) {
+      p.x *= sx;
+      p.y *= sy;
+    }
+    for (const a of this.anchors) {
+      a.x *= sx;
+      a.y *= sy;
+    }
+    for (const a of this.annihilators) {
+      a.x *= sx;
+      a.y *= sy;
+    }
+    for (const e of this.emitters) {
+      e.x *= sx;
+      e.y *= sy;
+    }
+    for (const q of this.annParts) {
+      q.x *= sx;
+      q.y *= sy;
+    }
+    this.target.x *= sx;
+    this.target.y *= sy;
+    this.aim.x *= sx;
+    this.aim.y *= sy;
+
+    // 事件也一起搬：黑洞的坐标、光圈半径、光线的整条路径、正在拖的方向
+    const rs = Math.min(sx, sy);
+    for (const bh of this.blackholes) {
+      bh.x *= sx;
+      bh.y *= sy;
+      for (const rp of bh.ring) rp.r *= rs;
+    }
+    for (const f of this.flashes) {
+      f.x *= sx;
+      f.y *= sy;
+      f.r1 *= rs;
+    }
+    for (const ray of this.rays) {
+      for (const pt of ray.pts) { pt[0] *= sx; pt[1] *= sy; }
+    }
+    if (this.rayDrag) {
+      this.rayDrag.x0 *= sx; this.rayDrag.x1 *= sx;
+      this.rayDrag.y0 *= sy; this.rayDrag.y1 *= sy;
+    }
+  },
+
+  resize() {
+    this.remapToStage();
+    trail = null;
+    ctx.fillStyle = "#080a10";
+    ctx.fillRect(0, 0, W, H);
+  },
+
+  drawGrid() {
+    const g = this.GRID;
+    ctx.save();
+    ctx.strokeStyle = "rgba(132,168,240,0.26)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += g) {
+      const px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, H);
+    }
+    for (let y = 0; y <= H; y += g) {
+      const py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(W, py);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(168,200,255,0.34)";
+    for (let x = 0; x <= W; x += g) {
+      for (let y = 0; y <= H; y += g) ctx.fillRect(x - 1, y - 1, 2, 2);
+    }
+    ctx.restore();
+  },
+
+  drawAim() {
+    if (!this.hasPointer || !this.mouseOn || this.cursorOff) return;
+    const s = this.aim;
+    ctx.save();
+    ctx.strokeStyle = "rgba(160,200,255,0.5)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 9, 0, Math.PI * 2);
+    ctx.moveTo(s.x - 15, s.y); ctx.lineTo(s.x - 6, s.y);
+    ctx.moveTo(s.x + 6, s.y); ctx.lineTo(s.x + 15, s.y);
+    ctx.moveTo(s.x, s.y - 15); ctx.lineTo(s.x, s.y - 6);
+    ctx.moveTo(s.x, s.y + 6); ctx.lineTo(s.x, s.y + 15);
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  /**
+   * 湮灭粒子的尾巴：和普通粒子**同一层**画进拖尾画布（lighter 叠加 + 每帧 20% 衰减），
+   * 所以它们也会拖出一条会自己淡掉的痕迹，而不是每帧一个点。
+   *
+   * 和普通粒子的两点差别：
+   * - 它们每秒 600–2000px，一帧 10–33px，只点方块会变成一串断开的珠子；
+   *   所以从上一帧的落点连一段细线（跨边界那一帧不连，见 updateAnnihilation）。
+   * - 最后 20% 生命淡出（原来就有的手感），alpha 量化成 1/8 档查表，循环里不拼字符串。
+   *
+   * 传了 trail 上下文才画：step() 只算物理，不渲染。
+   */
+  drawAnnihilation(t) {
+    const parts = this.annParts;
+    if (!t || !parts.length) return;
+    t.save();
+    t.globalCompositeOperation = "lighter";
+    for (const q of parts) {
+      const age = q.age / q.life;
+      const ai = age > 0.8 ? Math.round(((1 - age) / 0.2) * 8) : 8;
+      if (!ai) continue;
+      const dx = q.x - q.px, dy = q.y - q.py;
+      if (dx * dx + dy * dy > 1) {
+        t.strokeStyle = ANN_GLOW[ai];
+        t.lineWidth = 1.4;
+        t.beginPath();
+        t.moveTo(q.px, q.py);
+        t.lineTo(q.x, q.y);
+        t.stroke();
+      }
+      t.fillStyle = ANN_GLOW[ai];
+      t.fillRect(q.x - 1.1, q.y - 1.1, 2.2, 2.2);
+      t.fillStyle = ANN_CORE[ai];
+      t.fillRect(q.x - 0.5, q.y - 0.5, 1, 1);
+    }
+    t.restore();
+  },
+
+  /**
+   * 释放锚点本体：绿色虚线圈 + 中心一个点，开启时向外画三根短线（"在吐东西"的感觉）。
+   */
+  drawEmitters() {
+    for (const e of this.emitters) {
+      const on = e.on;
+      const rgb = on ? "74,222,128" : "120,128,150";
+      const hover = this.hover === e;
+
+      ctx.save();
+      if (on) {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 14, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(" + rgb + ",0.14)";
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+
+      ctx.setLineDash([3, 6]);
+      ctx.lineDashOffset = this.time / (on ? 40 : 120);
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, 12, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(" + rgb + "," + (on ? 0.9 : 0.45) + ")";
+      ctx.lineWidth = on ? 2 : 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, on ? 4.5 : 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(" + rgb + "," + (on ? 0.95 : 0.55) + ")";
+      ctx.fill();
+
+      if (on) {
+        // 三根向外的短线，像喷口
+        ctx.beginPath();
+        for (let i = 0; i < 3; i++) {
+          const ang = this.time / 500 + (i * Math.PI * 2) / 3;
+          const c = Math.cos(ang), s = Math.sin(ang);
+          ctx.moveTo(e.x + c * 16, e.y + s * 16);
+          ctx.lineTo(e.x + c * 22, e.y + s * 22);
+        }
+        ctx.strokeStyle = "rgba(" + rgb + ",0.7)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      if (hover) {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 19, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      if (this.selected === e) {
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 22, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+  },
+
+  /**
+   * 湮灭锚点本体：一个会慢慢转的虚线圈 + 中心十字。
+   * 关闭时是灰的、静止的；开启时变紫、外圈带一圈半透明粗线（同样不用 shadowBlur）。
+   */
+  drawAnnihilators() {
+    for (const a of this.annihilators) {
+      const on = a.on;
+      const rgb = on ? "192,132,252" : "120,128,150";
+      const hover = this.hover === a;
+
+      ctx.save();
+      if (on) {
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 14, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(" + rgb + ",0.15)";
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+
+      // 虚线圈：相位跟着时间转，开启时转得快一点，像在"抽"能量
+      ctx.setLineDash([4, 5]);
+      ctx.lineDashOffset = -this.time / (on ? 26 : 90);
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 13, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(" + rgb + "," + (on ? 0.95 : 0.5) + ")";
+      ctx.lineWidth = on ? 2.2 : 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+
+      // 中心十字（湮灭的符号感）
+      const r0 = on ? 4 : 3;
+      const r1 = on ? 8 : 6;
+      ctx.beginPath();
+      ctx.moveTo(a.x - r1, a.y); ctx.lineTo(a.x - r0, a.y);
+      ctx.moveTo(a.x + r0, a.y); ctx.lineTo(a.x + r1, a.y);
+      ctx.moveTo(a.x, a.y - r1); ctx.lineTo(a.x, a.y - r0);
+      ctx.moveTo(a.x, a.y + r0); ctx.lineTo(a.x, a.y + r1);
+      ctx.strokeStyle = "rgba(" + rgb + "," + (on ? 1 : 0.6) + ")";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 1.6, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(" + rgb + "," + (on ? 1 : 0.65) + ")";
+      ctx.fill();
+
+      if (hover) {
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 19, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      if (this.selected === a) {
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 22, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+  },
+
+  /**
+   * 把「粒子」滑块和它的数字绑到真实的 list.length 上。
+   *
+   * 以前只有手动拖滑块才会动，于是黑洞蒸发时放出来的 150 个光圈粒子、或者湮灭撞掉的粒子，
+   * 界面上都看不出来。现在任何来源的变化都会同步；超过上限时滑块顶在 max，
+   * 数字显示成 "6400 +150" —— 只加一段文字，**不动滑块的 max，也不动上限输入框**。
+   */
+  syncCountUI() {
+    const ui = this.ui;
+    if (!ui) return;
+    const n = this.list.length;
+    const key = n + ":" + this.maxP;
+    if (key === this._countKey) return;
+    this._countKey = key;
+    const over = n > this.maxP;
+    ui.count.value = String(Math.min(n, this.maxP));
+    ui.countV.textContent = over ? this.maxP + " +" + (n - this.maxP) : String(n);
+  },
+
+  drawAnchors() {
+    for (const a of this.anchors) {
+      const rgb = a.mode === "attract" ? "110,168,254"
+        : a.mode === "repel" ? "255,150,90"
+          : "255,90,120";
+      const prog = this.cycle(a) / a.period;
+      const hot = a.active;
+      const hover = this.hover === a;
+
+      ctx.save();
+      if (hot) {
+        // 发光用"多描一圈半透明粗线"实现，不用 shadowBlur。
+        // 在软件渲染的 Chrome（远程桌面 / 关闭硬件加速）里，阴影会把单帧拖到秒级。
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 13, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(" + rgb + ",0.16)";
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 13, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.strokeStyle = "rgba(" + rgb + "," + (hot ? 0.95 : 0.42) + ")";
+      ctx.lineWidth = hot ? 2.6 : 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, hot ? 6 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(" + rgb + "," + (hot ? 1 : 0.55) + ")";
+      ctx.fill();
+
+      if (hover) {
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 19, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      if (this.selected === a) {
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 22, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+  },
+
+  /**
+   * 黑洞的静态图层只剩一张 160px 的纯黑事件视界贴图：
+   * 中心 alpha=1、边缘渐隐；画的时候乘 `bhOpacity`，所以 0=完全透明、1=漆黑。
+   *
+   * 黄/白亮环和两道很淡的蓝色透镜弧都已经去掉：
+   * 黑洞的"光圈"完全由每帧转动的 150 个暖色粒子负责，贴图不再叠任何装饰。
+   * 这样「洞面」滑块也可以每帧实时改，不用重建贴图。
+   */
+  ensureBlackholeSprite() {
+    const dpr = DPR;
+    if (this._bhSprite && this._bhSprite.dpr === dpr) return this._bhSprite;
+
+    const S = 160;
+    const cx = S / 2, cy = S / 2;
+
+    const c = document.createElement("canvas");
+    c.width = Math.round(S * dpr);
+    c.height = Math.round(S * dpr);
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const rg = g.createRadialGradient(cx, cy, 4, cx, cy, 46);
+    rg.addColorStop(0, "rgba(0,0,0,1)");
+    rg.addColorStop(0.62, "rgba(0,0,0,0.92)");
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = rg;
+    g.beginPath();
+    g.arc(cx, cy, 46, 0, Math.PI * 2);
+    g.fill();
+
+    this._bhSprite = { canvas: c, dpr, size: S };
+    return this._bhSprite;
+  },
+
+  drawBlackholes() {
+    if (!this.blackholes.length) return;
+    const sp = this.ensureBlackholeSprite();
+    const half = sp.size / 2;
+
+    // 先铺所有黑盘（同一透明度），再画各自的光圈粒子
+    if (this.bhOpacity > 0) {
+      ctx.globalAlpha = this.bhOpacity;
+      for (const bh of this.blackholes) {
+        ctx.drawImage(sp.canvas, bh.x - half, bh.y - half, sp.size, sp.size);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    for (const bh of this.blackholes) {
+      const { x, y } = bh;
+      // 湮灭黑洞：黑盘外面再加一圈紫边，和湮灭粒子同一套配色（同样不用阴影）
+      if (bh.kind === "ann") {
+        ctx.save();
+        const pulse = 0.55 + 0.25 * Math.sin(this.time / 260 + bh.spin);
+        ctx.beginPath();
+        ctx.arc(x, y, 46, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(192,132,252," + (pulse * this.bhOpacity).toFixed(3) + ")";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 50, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(192,132,252," + (pulse * 0.3 * this.bhOpacity).toFixed(3) + ")";
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.restore();
+      }
+      // 光圈粒子每帧在动，单独画；这里不开阴影，避免每帧几十次模糊
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const rp of bh.ring) {
+        const px = x + Math.cos(rp.ang) * rp.r;
+        const py = y + Math.sin(rp.ang) * rp.r;
+        ctx.fillStyle = particleColor(rp.hue, 56 + Math.sin(rp.ang * 3 + bh.spin) * 8);
+        ctx.fillRect(px, py, rp.size, rp.size);
+      }
+      ctx.restore();
+    }
+  },
+
+  drawFlashes() {
+    if (!this.flashes.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const f of this.flashes) {
+      const t = f.age / f.life;
+      if (t >= 1) continue;
+      const r = f.r0 + (f.r1 - f.r0) * (1 - Math.pow(1 - t, 3));
+      const a = 1 - t;
+      // 同样不用阴影：外圈粗、内圈细，两层就够。
+      // `rgb` 可选：湮灭相关的冲击波用紫色，普通黑洞/爆炸保持暖色
+      const soft = f.rgb || "255,190,120";
+      const bright = f.rgb || "255,225,190";
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(" + soft + "," + (0.14 * a).toFixed(3) + ")";
+      ctx.lineWidth = 14 * a + 4;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(" + bright + "," + (0.65 * a).toFixed(3) + ")";
+      ctx.lineWidth = 2 + 4 * a;
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  drawRays() {
+    if (!this.rays.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    for (const ray of this.rays) {
+      const pts = ray.pts;
+      if (pts.length < 2) continue;
+      const left = ray.life - ray.age;
+      const fade = left < 1000 ? Math.max(0, left / 1000) : 1;
+
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        // 断点 = 从另一侧绕回来的接缝；那里 moveTo 开一条新子路径
+        if (ray.breaks.has(i)) ctx.moveTo(pts[i][0], pts[i][1]);
+        else ctx.lineTo(pts[i][0], pts[i][1]);
+      }
+
+      // 只用"宽光晕 + 窄芯"两层描边做辉光，不开 shadowBlur：
+      // 阴影在部分机器上会把整帧拖到十几毫秒，光线一多就明显卡
+      ctx.strokeStyle = "rgba(110,210,255," + (0.10 * fade).toFixed(3) + ")";
+      ctx.lineWidth = 9;
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(200,245,255," + (0.72 * fade).toFixed(3) + ")";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      const h = pts[pts.length - 1];
+      ctx.fillStyle = "rgba(235,252,255," + (0.95 * fade).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(h[0], h[1], 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  drawRayAim() {
+    const d = this.rayDrag;
+    if (!d) return;
+    const dx = d.x1 - d.x0, dy = d.y1 - d.y0;
+    const len = Math.hypot(dx, dy);
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = "rgba(170,235,255,0.7)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(d.x0, d.y0);
+    ctx.lineTo(d.x1, d.y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (len > 8) {
+      const ux = dx / len, uy = dy / len;
+      ctx.fillStyle = "rgba(200,245,255,0.85)";
+      ctx.beginPath();
+      ctx.moveTo(d.x1, d.y1);
+      ctx.lineTo(d.x1 - ux * 14 - uy * 6, d.y1 - uy * 14 + ux * 6);
+      ctx.lineTo(d.x1 - ux * 14 + uy * 6, d.y1 - uy * 14 - ux * 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(d.x0, d.y0, 5, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(200,245,255,0.85)";
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  /** 只推进模拟、不渲染：回归场景用它一口气跑完 10 秒，不必等真实时间。 */
+  step(dt) {
+    const k = clamp(dt * 60, 0.2, 3);
+    this.time += dt * 1000;
+    this.tickAnchors();
+    this.updateBlackholes(dt);
+    this.checkCollapse(dt);
+    this.updateRays(dt);
+    this.updateFlashes(dt);
+    this.simulate(k, null);
+    this.updateAnnihilation(dt, k);
+    this.updateEmitters(dt);
+    this.syncCountUI();
+  },
+
+  /**
+   * 这一帧的力源列表：鼠标力 + 所有"开着"的吸引/排斥锚点。
+   * 普通粒子和湮灭粒子共用同一份 —— 湮灭粒子也要吃引力/斥力。
+   */
+  forceSources() {
+    const src = [];
+    if (this.mouseOn && !this.placeMode && !this.rayMode && !this.bhMode && !this.annMode
+      && !this.annBhMode && !this.emitMode
+      && this.target.sign !== 0 && this.hasPointer) {
+      src.push({
+        x: this.target.x, y: this.target.y,
+        sign: this.target.sign,
+        power: this.target.sign > 0 ? this.force : this.repel,
+      });
+    }
+    for (const a of this.anchors) {
+      if (a.active && a.mode !== "burst") {
+        src.push({ x: a.x, y: a.y, sign: a.mode === "attract" ? 1 : -1, power: this.powerOf(a) });
+      }
+    }
+    return src;
+  },
+
+  /**
+   * 物理积分。t 为 null 时只算不画（step 用）；传了 trail 的 2d context 才叠加粒子。
+   */
+  simulate(k, t) {
+    const src = this.forceSources();
+    const list = this.list;
+    const damp = this.damp;
+    const dampK = Math.pow(damp, k);   // 每帧一个常数，别在 6400 个粒子循环里重算
+    const ns = src.length;
+    const bhs = this.blackholes;
+    // 配色参数每帧取一次，循环里只做插值 + 查表
+    const pal = this.palette();
+    const ramp = pal.ramp;
+    const palLo = pal.lo;
+    const palSat = pal.sat;
+    const speedInv = 1 / (pal.speedMax || 7.6);   // 除法挪到循环外
+    let killed = 0;                    // 被湮灭黑洞吃掉的：循环结束后一次性压缩
+
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.absorbed) continue;
+
+      for (let j = 0; j < ns; j++) {
+        const s = src[j];
+        const dx = s.x - p.x, dy = s.y - p.y;
+        const d2 = dx * dx + dy * dy + 1600;
+        const inv = 1 / Math.sqrt(d2);
+        const a = (s.power * 22) / d2 * s.sign;
+        p.vx += dx * inv * a * k;
+        p.vy += dy * inv * a * k;
+      }
+
+      // 黑洞：径向 1/r² 吸引（2× 最大引力）+ 切向分量，粒子先绕圈再盘旋落入。
+      // 多个黑洞的力叠加，近场距离只用来决定拖尾长度和限速。
+      let near = Infinity;
+      for (const bh of bhs) {
+        const dx = bh.x - p.x, dy = bh.y - p.y;
+        const d2 = dx * dx + dy * dy + 1600;
+        const d = Math.sqrt(d2);
+        if (d < near) near = d;
+        const inv = 1 / d;
+        const ux = dx * inv, uy = dy * inv;          // 单位向量：粒子 → 黑洞
+        const pull = (bh.power * 22) / d2;
+        // 切向力只给一点点"起转"的助推，近处继续衰减到 0；给多了会形成稳定的
+        // "停车场轨道"：切向加速刚好补上摩擦损失，粒子永远悬在那里不掉进去。
+        const swirl = pull * 0.28 * clamp(300 / d, 0, 1.4) * clamp((d - 34) / 90, 0, 1);
+        p.vx += (ux * pull - uy * swirl) * k;
+        p.vy += (uy * pull + ux * swirl) * k;
+
+        // 吸积盘：只损耗**切向**速度（角动量被吃掉），轨道才会一圈圈缩进来。
+        // 只做整体阻尼的话，切向速度占主导，粒子会卡在稳定圆轨道上永远不掉进去。
+        // 全场都损耗，近处更狠 —— 否则远处粒子会绕着黑洞"兜圈子"直到 10 秒结束。
+        const vr = p.vx * ux + p.vy * uy;
+        const tx = p.vx - vr * ux;
+        const ty = p.vy - vr * uy;
+        const keep = 1 - (d < 140 ? 2.2 : 0.75) * (k / 60);
+        p.vx = ux * vr + tx * keep;
+        p.vy = uy * vr + ty * keep;
+      }
+
+      const m = dampK;
+      p.vx *= m;
+      p.vy *= m;
+
+      const sp = Math.hypot(p.vx, p.vy);
+      const cap = near < 460 ? 24 : 14;
+      if (sp > cap) { p.vx *= cap / sp; p.vy *= cap / sp; }
+
+      p.x += p.vx * k;
+      p.y += p.vy * k;
+
+      const edge = 24;
+      if (p.x < -edge) p.x = W + edge; else if (p.x > W + edge) p.x = -edge;
+      if (p.y < -edge) p.y = H + edge; else if (p.y > H + edge) p.y = -edge;
+
+      if (bhs.length) {
+        let caught = null;
+        for (const bh of bhs) {
+          const dx = p.x - bh.x, dy = p.y - bh.y;
+          if (dx * dx + dy * dy < 15 * 15) { caught = bh; break; }
+        }
+        if (caught) {
+          // 湮灭黑洞：普通粒子被吸到中心就**直接湮灭消失**，不会存着等蒸发。
+          if (caught.kind === "ann") {
+            p.gone = true;
+            p.hist = null;
+            killed++;
+            caught.swallowed++;
+            if (caught.swallowed % this.BH_FEED === 0) caught.life += 1000;
+            continue;
+          }
+          // 普通黑洞：从场上"消失"，等它蒸发时从中心重新炸出来
+          p.absorbed = caught;
+          p.hist = null;
+          // 只有真正越过视界（不是在外圈公转）才算被"吞下"：
+          // 每 BH_FEED（500）个，给这个黑洞的剩余寿命 +1 秒 —— 活着就能一直续
+          caught.swallowed++;
+          if (caught.swallowed % this.BH_FEED === 0) {
+            caught.life += 1000;
+            this.flashes.push({ x: caught.x, y: caught.y, age: 0, life: 260, r0: 18, r1: 64, rgb: caught.kind === "ann" ? "192,132,252" : undefined });
+          }
+          continue;
+        }
+        if (near < 420) {
+          // 近场粒子记录轨迹：画的时候整条重描，痕迹比普通粒子长得多
+          if (!p.hist) p.hist = [];
+          const last = p.hist[p.hist.length - 1];
+          if (!last || (p.x - last[0]) * (p.x - last[0]) + (p.y - last[1]) * (p.y - last[1]) > 9) {
+            p.hist.push([p.x, p.y]);
+            if (p.hist.length > 14) p.hist.shift();
+          }
+        } else if (p.hist) {
+          p.hist = null;
+        }
+      } else if (p.hist) {
+        p.hist = null;
+      }
+
+      if (!t) continue;
+
+      // t 用色带模板自己的上限速度归一化；色相池模板仍是原来的 sp*5/38
+      const tt = clamp(sp * speedInv, 0, 1);
+      const head = palColor(pal, p.hue, tt);
+
+      if (p.hist && p.hist.length > 1) {
+        t.globalAlpha = 0.33;
+        // 拖尾比粒子本体再暗一点，但跟着配色走（不是写死的 36%）。
+        // 色带模板下用同一档颜色，靠 0.33 透明度和拖尾画布的衰减来变暗 —— 色带里"更暗"可能就是纯黑，
+        // 在 lighter 合成下等于什么都不画，会丢掉整条尾巴。
+        t.strokeStyle = ramp ? head : particleColor(p.hue, Math.max(12, palLo - 6), palSat[0]);
+        t.lineWidth = 1;
+        t.beginPath();
+        t.moveTo(p.hist[0][0], p.hist[0][1]);
+        for (let h = 1; h < p.hist.length; h++) t.lineTo(p.hist[h][0], p.hist[h][1]);
+        t.lineTo(p.x, p.y);
+        t.stroke();
+        t.globalAlpha = 1;
+      }
+
+      t.fillStyle = head;
+      const size = sp > 6 ? 2.2 : 1.6;
+      t.fillRect(p.x, p.y, size, size);
+    }
+
+    // 被湮灭黑洞吃掉的普通粒子：循环结束后一次性压缩（边遍历边删会 O(n²)）
+    if (killed) this.compactList();
+  },
+
+  frame(dt) {
+    const k = clamp(dt * 60, 0.2, 3);
+    this.time += dt * 1000;
+    this.tickAnchors();
+    this.updateBlackholes(dt);
+    this.checkCollapse(dt);
+    this.updateRays(dt);
+    this.updateFlashes(dt);
+
+    ensureTrail();
+    tctx.globalCompositeOperation = "source-over";
+    tctx.fillStyle = "rgba(8,10,16,0.20)";
+    tctx.fillRect(0, 0, W, H);
+    tctx.globalCompositeOperation = "lighter";
+    this.simulate(k, tctx);
+    tctx.globalCompositeOperation = "source-over";
+    this.updateAnnihilation(dt, k);
+    this.updateEmitters(dt);
+    // 湮灭粒子也进拖尾画布（和普通粒子同一层），所以它要有尾巴就得画在这里
+    this.drawAnnihilation(tctx);
+
+    ctx.fillStyle = "#080a10";
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(trail, 0, 0, W, H);
+
+    const bare = document.body.classList.contains("ui-hidden");
+
+    if (this.gridOn) this.drawGrid();
+    // 光线在粒子之上、黑洞之下：穿过事件视界的那一段被黑盘挡掉，看起来才像"被吞了"
+    this.drawRays();
+    this.drawBlackholes();
+    this.drawFlashes();
+
+    if (!bare) {
+      if (this.gridOn) this.drawAim();
+      this.drawAnchors();
+      this.drawAnnihilators();
+      this.drawEmitters();
+      this.drawRayAim();
+    }
+    // 每帧都调 syncHud 只为更新倒计时；节流到 ~8Hz，避免无谓的 DOM 写入
+    if (this.blackholes.length || this.rays.length || this.annihilators.length || this.emitters.length) {
+      if (!this._hudAt || this.time - this._hudAt > 120) {
+        this._hudAt = this.time;
+        this.syncHud();
+      }
+    }
+  },
+};
+
+/**
+ * 生命游戏 —— 康威生命游戏，可直接用鼠标涂抹细胞。
+ * 依赖：core/stage.js（canvas/ctx/W/H）、core/ui.js（hud/panelEl）。
+ */
+
+
+
+const Life = {
+  id: "life",
+  label: "生命游戏",
+  hint: "拖动鼠标画细胞 · 空格 暂停/继续 · 速度可调",
+  controls: `
+    <button class="btn on" id="lToggle">暂停</button>
+    <button class="btn" id="lStep">单步</button>
+    <button class="btn" id="lRand">随机</button>
+    <button class="btn" id="lClear">清空</button>
+    <label class="ctl">速度<input id="lSpeed" type="range" min="30" max="320" value="110"><span class="val" id="lSpeedV">110ms</span></label>
+  `,
+
+  S: 12,
+  cols: 0,
+  rows: 0,
+  cur: null,
+  next: null,
+  age: null,
+  gen: 0,
+  running: true,
+  interval: 110,
+  acc: 0,
+  paintVal: null,
+  seeded: false,
+
+  alloc() {
+    const cols = Math.max(1, Math.ceil(W / this.S));
+    const rows = Math.max(1, Math.ceil(H / this.S));
+    if (cols === this.cols && rows === this.rows) return;
+
+    const cur = new Uint8Array(cols * rows);
+    const age = new Uint16Array(cols * rows);
+
+    if (this.cur) {
+      // 尺寸变了：保留原有图案，并让它保持居中。
+      // 直接贴左上角的话，隐藏界面/拖窗口会让整盘细胞相对中心漂开。
+      const dw = Math.min(cols, this.cols);
+      const dh = Math.min(rows, this.rows);
+      const dx = Math.floor((cols - dw) / 2);
+      const dy = Math.floor((rows - dh) / 2);
+      const sx0 = Math.floor((this.cols - dw) / 2);
+      const sy0 = Math.floor((this.rows - dh) / 2);
+      for (let y = 0; y < dh; y++) {
+        for (let x = 0; x < dw; x++) {
+          const si = (y + sy0) * this.cols + (x + sx0);
+          const di = (y + dy) * cols + (x + dx);
+          cur[di] = this.cur[si];
+          age[di] = this.age[si];
+        }
+      }
+    }
+
+    this.cols = cols; this.rows = rows;
+    this.cur = cur; this.age = age;
+    this.next = new Uint8Array(cols * rows);
+
+    if (!this.seeded) {
+      this.seeded = true;
+      for (let i = 0; i < cur.length; i++) {
+        cur[i] = Math.random() < 0.26 ? 1 : 0;
+        age[i] = 1;
+      }
+    }
+  },
+
+  clear() {
+    this.cur.fill(0); this.age.fill(0); this.gen = 0; this.render();
+  },
+
+  randomize() {
+    for (let i = 0; i < this.cur.length; i++) {
+      this.cur[i] = Math.random() < 0.26 ? 1 : 0;
+      this.age[i] = 1;
+    }
+    this.gen = 0; this.render();
+  },
+
+  step() {
+    const { cols, rows, cur, next, age } = this;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= rows) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const xx = x + dx;
+            if (xx < 0 || xx >= cols) continue;
+            n += cur[yy * cols + xx];
+          }
+        }
+        const i = y * cols + x;
+        const alive = cur[i];
+        next[i] = alive ? (n === 2 || n === 3 ? 1 : 0) : (n === 3 ? 1 : 0);
+      }
+    }
+    for (let i = 0; i < next.length; i++) {
+      age[i] = next[i] ? Math.min(65535, age[i] + 1) : 0;
+    }
+    this.cur = next;
+    this.next = cur;
+    this.gen++;
+    this.render();
+    this.stats();
+  },
+
+  stats() {
+    let alive = 0;
+    for (let i = 0; i < this.cur.length; i++) alive += this.cur[i];
+    hud("第 " + this.gen + " 代 · 存活 " + alive + " 个");
+  },
+
+  render() {
+    ctx.fillStyle = "#070910";
+    ctx.fillRect(0, 0, W, H);
+
+    const S = this.S, cols = this.cols, cur = this.cur, age = this.age;
+
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = y * cols + x;
+        if (!cur[i]) continue;
+        const a = age[i];
+        const light = 58 + Math.min(6, a) * 4;
+        const alpha = Math.min(1, 0.42 + a * 0.10);
+        ctx.fillStyle = "hsla(196,88%," + light + "%," + alpha.toFixed(2) + ")";
+        ctx.fillRect(x * S + 1, y * S + 1, S - 2, S - 2);
+      }
+    }
+  },
+
+  paintAt(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    const x = Math.floor((clientX - r.left) / this.S);
+    const y = Math.floor((clientY - r.top) / this.S);
+    if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
+    const i = y * this.cols + x;
+    this.cur[i] = this.paintVal;
+    this.age[i] = this.paintVal ? 1 : 0;
+    this.render();
+    this.stats();
+  },
+
+  mount(panel, signal) {
+    const toggle = panel.querySelector("#lToggle");
+    const speed = panel.querySelector("#lSpeed");
+    const speedV = panel.querySelector("#lSpeedV");
+    const sync = () => {
+      toggle.textContent = this.running ? "暂停" : "继续";
+      toggle.classList.toggle("on", this.running);
+    };
+
+    toggle.addEventListener("click", () => { this.running = !this.running; sync(); }, { signal });
+    panel.querySelector("#lStep").addEventListener("click", () => this.step(), { signal });
+    panel.querySelector("#lRand").addEventListener("click", () => this.randomize(), { signal });
+    panel.querySelector("#lClear").addEventListener("click", () => this.clear(), { signal });
+    speed.addEventListener("input", () => {
+      this.interval = +speed.value;
+      speedV.textContent = speed.value + "ms";
+    }, { signal });
+
+    sync();
+  },
+
+  enter(signal) {
+    this.alloc();
+    this.render();
+    this.stats();
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) return;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      const r = canvas.getBoundingClientRect();
+      const x = Math.floor((e.clientX - r.left) / this.S);
+      const y = Math.floor((e.clientY - r.top) / this.S);
+      if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
+      this.paintVal = this.cur[y * this.cols + x] ? 0 : 1;
+      this.paintAt(e.clientX, e.clientY);
+    }, { signal });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (this.paintVal === null || e.buttons === 0) return;
+      this.paintAt(e.clientX, e.clientY);
+    }, { signal });
+
+    const stop = () => { this.paintVal = null; };
+    canvas.addEventListener("pointerup", stop, { signal });
+    canvas.addEventListener("pointerleave", stop, { signal });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        this.running = !this.running;
+        const t = panelEl.querySelector("#lToggle");
+        if (t) {
+          t.textContent = this.running ? "暂停" : "继续";
+          t.classList.toggle("on", this.running);
+        }
+      }
+    }, { signal });
+  },
+
+  exit() { this.paintVal = null; },
+
+  resize() {
+    this.alloc();
+    this.render();
+  },
+
+  frame(dt) {
+    if (!this.running) return;
+    this.acc += dt * 1000;
+    if (this.acc >= this.interval) {
+      this.acc = 0;
+      this.step();
+    }
+  },
+};
+
+/**
+ * 合成器 —— WebAudio 复音合成器 + 屏幕钢琴 + 波形可视化。
+ * 依赖：core/stage.js（ctx/W/H）。配套样式：styles/synth.css。
+ */
+
+
+const Synth = {
+  id: "synth",
+  label: "合成器",
+  hint: "按 A S D F G H J K 弹白键 · W E T Y U 弹黑键 · 也可以用鼠标点",
+
+  controls: `
+    <div class="piano" id="pPiano"></div>
+    <select id="pWave" title="波形">
+      <option value="sine">正弦</option>
+      <option value="triangle" selected>三角</option>
+      <option value="square">方波</option>
+      <option value="sawtooth">锯齿</option>
+    </select>
+    <label class="ctl">音量<input id="pVol" type="range" min="0" max="100" value="28"><span class="val" id="pVolV">28</span></label>
+    <button class="btn on" id="pEcho">回声</button>
+  `,
+
+  NOTES: [
+    { n: "C4", f: 261.63, k: "a", black: false },
+    { n: "C#4", f: 277.18, k: "w", black: true },
+    { n: "D4", f: 293.66, k: "s", black: false },
+    { n: "D#4", f: 311.13, k: "e", black: true },
+    { n: "E4", f: 329.63, k: "d", black: false },
+    { n: "F4", f: 349.23, k: "f", black: false },
+    { n: "F#4", f: 369.99, k: "t", black: true },
+    { n: "G4", f: 392.0, k: "g", black: false },
+    { n: "G#4", f: 415.3, k: "y", black: true },
+    { n: "A4", f: 440.0, k: "h", black: false },
+    { n: "A#4", f: 466.16, k: "u", black: true },
+    { n: "B4", f: 493.88, k: "j", black: false },
+    { n: "C5", f: 523.25, k: "k", black: false },
+  ],
+
+  ac: null,
+  master: null,
+  analyser: null,
+  echoOn: true,
+  wave: "triangle",
+  held: new Map(),
+  keyMap: new Map(),
+  buf: null,
+  last: "",
+  pulse: 0,
+
+  buildAudio() {
+    if (this.ac) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+
+    const ac = new AC();
+    const master = ac.createGain();
+    master.gain.value = 0.28;
+
+    const analyser = ac.createAnalyser();
+    analyser.fftSize = 2048;
+
+    const delay = ac.createDelay(1.0);
+    delay.delayTime.value = 0.26;
+    const fb = ac.createGain();
+    fb.gain.value = 0.30;
+    const wet = ac.createGain();
+    wet.gain.value = 0.28;
+
+    master.connect(analyser);
+    analyser.connect(ac.destination);
+    master.connect(delay);
+    delay.connect(fb);
+    fb.connect(delay);
+    delay.connect(wet);
+    wet.connect(ac.destination);
+
+    this.ac = ac;
+    this.master = master;
+    this.analyser = analyser;
+    this.echo = delay;
+    this.echoWet = wet;
+    this.buf = new Uint8Array(analyser.fftSize);
+  },
+
+  on(note) {
+    this.buildAudio();
+    const ac = this.ac;
+    if (!ac) return;
+    if (ac.state === "suspended") ac.resume();
+    if (this.held.has(note.n)) return;
+
+    const t = ac.currentTime;
+    const osc = ac.createOscillator();
+    osc.type = this.wave;
+    osc.frequency.setValueAtTime(note.f, t);
+
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.85, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.26, t + 0.28);
+
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t);
+
+    this.held.set(note.n, { osc, g });
+    this.last = note.n;
+    this.pulse = 1;
+
+    const el = this.keyMap.get(note.n);
+    if (el) el.classList.add("down");
+  },
+
+  off(noteName) {
+    const v = this.held.get(noteName);
+    if (!v || !this.ac) return;
+    this.held.delete(noteName);
+
+    const t = this.ac.currentTime;
+    const g = v.g;
+    const cur = g.gain.value;
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(Math.max(cur, 0.0001), t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    try { v.osc.stop(t + 0.36); } catch (_) {}
+
+    const el = this.keyMap.get(noteName);
+    if (el) el.classList.remove("down");
+  },
+
+  offAll() {
+    for (const n of Array.from(this.held.keys())) this.off(n);
+  },
+
+  mount(panel, signal) {
+    const piano = panel.querySelector("#pPiano");
+    const whites = this.NOTES.filter((n) => !n.black);
+    const ww = 100 / whites.length;
+
+    piano.innerHTML = "";
+    this.keyMap.clear();
+
+    const whiteEls = whites.map((note, i) => {
+      const el = document.createElement("div");
+      el.className = "pkey white";
+      el.style.left = i * ww + "%";
+      el.style.width = ww + "%";
+      el.innerHTML = "<span>" + note.k.toUpperCase() + "</span>";
+      el.dataset.note = note.n;
+      piano.appendChild(el);
+      this.keyMap.set(note.n, el);
+      return { el, note };
+    });
+
+    const blackEls = this.NOTES.filter((n) => n.black).map((note) => {
+      const wi = whites.findIndex((w) => w.f > note.f);
+      const left = wi * ww - ww * 0.28;
+      const el = document.createElement("div");
+      el.className = "pkey black";
+      el.style.left = left + "%";
+      el.style.width = ww * 0.56 + "%";
+      el.innerHTML = "<span>" + note.k.toUpperCase() + "</span>";
+      el.dataset.note = note.n;
+      piano.appendChild(el);
+      this.keyMap.set(note.n, el);
+      return { el, note };
+    });
+
+    const bind = ({ el, note }) => {
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        try { el.setPointerCapture(e.pointerId); } catch (_) {}
+        this.on(note);
+      }, { signal });
+      const up = () => this.off(note.n);
+      el.addEventListener("pointerup", up, { signal });
+      el.addEventListener("pointercancel", up, { signal });
+      el.addEventListener("pointerleave", up, { signal });
+    };
+    whiteEls.forEach(bind);
+    blackEls.forEach(bind);
+
+    const wave = panel.querySelector("#pWave");
+    wave.value = this.wave;
+    wave.addEventListener("change", () => {
+      this.wave = wave.value;
+      for (const [, v] of this.held) {
+        try { v.osc.type = this.wave; } catch (_) {}
+      }
+    }, { signal });
+
+    const vol = panel.querySelector("#pVol");
+    const volV = panel.querySelector("#pVolV");
+    vol.addEventListener("input", () => {
+      volV.textContent = vol.value;
+      if (this.master) this.master.gain.value = +vol.value / 100;
+    }, { signal });
+
+    const echo = panel.querySelector("#pEcho");
+    echo.classList.toggle("on", this.echoOn);
+    echo.addEventListener("click", () => {
+      this.echoOn = !this.echoOn;
+      echo.classList.toggle("on", this.echoOn);
+      if (this.echoWet) this.echoWet.gain.value = this.echoOn ? 0.28 : 0;
+    }, { signal });
+  },
+
+  enter(signal) {
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      const note = this.NOTES.find((n) => n.k === e.key.toLowerCase());
+      if (!note) return;
+      e.preventDefault();
+      this.on(note);
+    }, { signal });
+
+    window.addEventListener("keyup", (e) => {
+      const note = this.NOTES.find((n) => n.k === e.key.toLowerCase());
+      if (!note) return;
+      this.off(note.n);
+    }, { signal });
+  },
+
+  exit() {
+    this.offAll();
+  },
+
+  resize() {},
+
+  frame(dt) {
+    ctx.fillStyle = "#070910";
+    ctx.fillRect(0, 0, W, H);
+
+    this.t = (this.t || 0) + dt;
+    this.pulse *= Math.pow(0.06, dt);
+
+    if (this.last) {
+      ctx.save();
+      ctx.globalAlpha = 0.10 + this.pulse * 0.16;
+      ctx.fillStyle = "#7fa6ff";
+      ctx.font = "700 " + Math.min(W, H) * 0.34 + "px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(this.last, W / 2, H * 0.46);
+      ctx.restore();
+    }
+
+    const baseY = H * 0.62;
+    const amp = Math.min(130, H * 0.16);
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(120,150,240,0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, baseY);
+    ctx.lineTo(W, baseY);
+    ctx.stroke();
+    ctx.restore();
+
+    if (!this.analyser) {
+      const t = this.t || 0;
+      ctx.save();
+      ctx.strokeStyle = "rgba(110,168,254,0.34)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = baseY
+          - Math.sin(x * 0.011 + t * 1.9) * amp * 0.10
+          - Math.sin(x * 0.029 - t * 1.1) * amp * 0.04;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = "#8b94a8";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("按一下键盘，声音才会开始", W / 2, baseY + 52);
+      ctx.restore();
+      return;
+    }
+
+    this.analyser.getByteTimeDomainData(this.buf);
+
+    const grad = ctx.createLinearGradient(0, 0, W, 0);
+    grad.addColorStop(0, "#6ea8fe");
+    grad.addColorStop(0.5, "#a78bfa");
+    grad.addColorStop(1, "#5eead4");
+
+    ctx.save();
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.shadowColor = "rgba(110,168,254,0.55)";
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+
+    const n = this.buf.length;
+    for (let i = 0; i < n; i++) {
+      const v = (this.buf[i] - 128) / 128;
+      const x = (i / (n - 1)) * W;
+      const y = baseY - v * amp;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+/**
+ * 调度器：注册玩具、渲染标签页、切换场景、驱动主循环。
+ *
+ * 每个玩具就是一个普通对象（见 toys/*.js），约定如下：
+ *   id        string   用于 #hash 定位
+ *   label     string   标签页文字
+ *   hint      string   页脚提示
+ *   controls  string   底部面板的 HTML，每次切换时整体替换
+ *   mount(panel, signal)  面板 HTML 已插入 → 绑控件事件（用 signal 自动解绑）
+ *   enter(signal)         进入场景 → 绑画布/键盘事件、初始化状态
+ *   exit()                离开场景 → 收尾（松手、停声音、清选中）
+ *   resize()              画布尺寸变化 → 重建与尺寸相关的缓存
+ *   frame(dt)             每帧一次，dt 为秒
+ */
+
+
+
+
+
+
+
+
+/** 加新玩具只需要在这里 push 一项。 */
+const TOYS = [Particles, Life, Synth];
+
+const tabs = new Map();
+let current = null;
+let ctrl = null;
+
+function selectToy(toy) {
+  if (current === toy) return;
+
+  // 上一个玩具的事件监听随 signal 一起失效，不需要手工 removeEventListener
+  if (ctrl) ctrl.abort();
+  if (current && current.exit) current.exit();
+
+  current = toy;
+  ctrl = new AbortController();
+  const signal = ctrl.signal;
+
+  for (const [t, btn] of tabs) btn.setAttribute("aria-selected", String(t === toy));
+
+  if (location.hash !== "#" + toy.id) {
+    history.replaceState(null, "", "#" + toy.id);
+  }
+
+  panelEl.innerHTML = toy.controls;
+  hintEl.textContent = toy.hint;
+  hud("");
+  hudEl.style.opacity = "1";
+
+  toy.mount?.(panelEl, signal);
+  toy.resize?.();
+  toy.enter?.(signal);
+}
+
+for (const toy of TOYS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = toy.label;
+  btn.setAttribute("aria-selected", "false");
+  btn.addEventListener("click", () => selectToy(toy));
+  tabsEl.appendChild(btn);
+  tabs.set(toy, btn);
+}
+
+function fitStage() {
+  measureStage();
+  current?.resize?.();
+}
+
+let lastFrame = performance.now();
+
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  lastFrame = now;
+  current?.frame?.(dt);
+  requestAnimationFrame(loop);
+}
+
+if (window.ResizeObserver) {
+  new ResizeObserver(fitStage).observe(canvas);
+} else {
+  window.addEventListener("resize", fitStage);
+}
+
+fitStage();
+
+const fromHash = TOYS.find((t) => "#" + t.id === location.hash);
+selectToy(fromHash || Particles);
+
+window.addEventListener("hashchange", () => {
+  const t = TOYS.find((x) => "#" + x.id === location.hash);
+  if (t) selectToy(t);
+});
+
+// 方便在控制台里玩：__toybox.toys / __toybox.select(Life)
+window.__toybox = { toys: TOYS, select: selectToy, current: () => current };
+
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

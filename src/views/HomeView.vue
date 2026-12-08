@@ -65,7 +65,7 @@
           <p class="section-number">03 / ARCHIVE</p>
           <h2>随手收进来的东西</h2>
         </div>
-        <p>技术、灵感、游戏和未来会扩展的更多分区。</p>
+        <p>技术、游戏、玩具和未来会扩展的更多分区。</p>
       </div>
       <div class="filter-row" role="tablist" aria-label="资源分类">
         <button
@@ -83,12 +83,12 @@
           v-for="resource in visibleResources"
           :key="resource.id ?? resource.title"
           class="resource-card"
-          :class="{ 'is-link': resource.to }"
+          :class="{ 'is-link': isLinkedCard(resource) }"
         >
-          <!-- 有详情页的卡片整块可点：内容包进链接，收藏按钮留在链接外，避免按钮嵌套在 <a> 里。 -->
+          <!-- 可进入详情页或独立页面的卡片整块可点：内容包进链接，收藏按钮留在链接外，避免按钮嵌套在 <a> 里。 -->
           <component
-            :is="resource.to ? RouterLink : 'div'"
-            v-bind="resource.to ? { to: resource.to } : {}"
+            :is="cardComponent(resource)"
+            v-bind="cardLinkAttrs(resource)"
             class="resource-body"
           >
             <div class="resource-top">
@@ -101,7 +101,7 @@
             <div class="tags">
               <span v-for="tag in resource.tags" :key="tag">{{ tag }}</span>
             </div>
-            <span v-if="resource.to" class="resource-enter">
+            <span v-if="isLinkedCard(resource)" class="resource-enter">
               {{ resource.detailLabel ?? '查看详情' }} <span aria-hidden="true">↗</span>
             </span>
           </component>
@@ -140,7 +140,32 @@ import ToolboxSection from '../components/ToolboxSection.vue'
 
 const store = useSpaceStore()
 const showAll = ref(false)
-const categories = ['全部', '技术', '游戏', '图片', '资源']
+const categories = ['全部', '技术', '游戏', '图片', '资源', '玩具']
+
+// 归档卡片有三种形态：站内详情页、独立页面、纯展示；这里集中决定用哪个标签和哪些属性。
+function isLinkedCard(resource) {
+  return Boolean(resource.to || resource.href)
+}
+
+function cardComponent(resource) {
+  if (resource.to) return RouterLink
+  if (resource.href) return 'a'
+  return 'div'
+}
+
+function cardLinkAttrs(resource) {
+  if (resource.to) return { to: resource.to }
+  if (resource.href) {
+    return {
+      href: resource.href,
+      // 独立页面（如单文件小游戏）默认新标签打开，避免把个人空间顶掉。
+      target: resource.newTab ? '_blank' : undefined,
+      rel: resource.newTab ? 'noreferrer' : undefined
+    }
+  }
+  return {}
+}
+
 const filteredResources = computed(() =>
   resources.filter((item) => store.activeCategory === '全部' || item.type === store.activeCategory)
 )
