@@ -70,6 +70,18 @@
   }
   .btn:hover{border-color:#2b3852; background:#182134}
   .btn.on{background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0a0d14; font-weight:600; border-color:transparent}
+  /* 主操作：一屏只该有一个（益智的「确认提交」）。.on 表示"这个开关是开着的"，别再拿它当主按钮用 */
+  .btn.primary{
+    background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0a0d14;
+    font-weight:700; border-color:transparent; box-shadow:0 2px 12px rgba(110,168,254,.35);
+  }
+  .btn.primary:hover{filter:brightness(1.07); background:linear-gradient(135deg,var(--accent),var(--accent2))}
+  .btn.primary:disabled{box-shadow:none}
+  /* 危险/确认态：琥珀色描边，用来提示"再点一次就会丢掉当前进度" */
+  .btn.warn{border-color:#e0894a; color:#f6c08c; background:#251a12; font-weight:600}
+  .btn.warn:hover{background:#2e2014; border-color:#f0a468}
+  .btn:disabled{opacity:.45; cursor:default}
+  .btn:disabled:hover{background:#141b2b; border-color:var(--line)}
   select{background:#141b2b; color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:5px 8px; font-size:12px}
   footer{padding:8px 18px; border-top:1px solid var(--line); color:var(--dim); font-size:12px; text-align:center}
 
@@ -294,6 +306,12 @@ function particleColor(hue, light, sat) {
   return c;
 }
 
+/** 占空显示：0.3 → "30%"，0.999 → "99.9%"（整数不带小数点，和以前的观感一致）。 */
+function dutyPct(v) {
+  const n = Math.round(v * 1000) / 10;
+  return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + "%";
+}
+
 /** "#rrggbb" → { h, s, l }（h 0–360，s/l 0–100）。配色自定义里用来反推范围。 */
 function hexToHsl(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
@@ -409,7 +427,7 @@ for (let i = 0; i <= 8; i++) {
 const Particles = {
   id: "particles",
   label: "粒子沙盒",
-  hint: "左键吸引 · 右键排斥 · 空格爆炸 · 滚轮增删 · 点锚点可单独编辑 · Del 删除 · G 网格 · M 鼠标 · C 隐鼠标 · 1/2/3 锚点 · 黑洞 B · 湮灭洞 N · 光线 L（左键拖方向） · 湮灭 X · 释放 P · 坍缩 T · H 隐藏界面",
+  hint: "左键吸引 · 右键排斥 · 空格爆炸 · 滚轮增删 · 点锚点可单独编辑 · Del 删除 · G 网格 · M 鼠标 · C 隐鼠标 · 1/2/3 锚点 · 黑洞 B · 湮灭洞 N · 光线 L（左键拖方向） · 湮灭 X · 释放 P · 移动 Y · 坍缩 T · H 隐藏界面",
 
   GRID: 40,
   MAX_P: 100000,   // 硬天花板：面板「上限」输入框也不允许超过（防手滑打出 999999 把帧率打死）
@@ -446,6 +464,7 @@ const Particles = {
   blackholes: [],    // [{ x,y,vx,vy, age,life, power,mass, spin, ring:[{ang,r,spin,hue,size}] }]
   bhMode: false,     // 鼠标放置黑洞模式：左键单击放一个
   bhLife: 10000,     // 新黑洞的基础寿命（ms）：滑块改的是"以后新放的"，已有黑洞不受影响
+  bhInfinite: false, // 无限寿命：开=场上所有黑洞（普通/湮灭）都不再计时，HUD 显示 ∞
   bhBounce: true,    // 黑洞碰边：true=反弹；false=像粒子一样从另一侧出现
   bhOpacity: 0.85,   // 黑洞本体不透明度：0=全透明，1=漆黑
   collapseOn: false, // 粒子坍缩成洞开关
@@ -474,6 +493,13 @@ const Particles = {
   emitRate: 12,      // 新建释放锚点的默认「每秒生成数」
   emitSpeed: 300,    // 新建释放锚点的默认「射出速度」px/s
 
+  // —— 移动锚点：和普通锚点同源（可吸引/排斥/爆炸），只是自己会在场上来回走 ——
+  moveMode: false,   // 鼠标放置模式：单击放一个（Y 进/退）
+  moveSpeed: 120,    // 新建移动锚点的默认速度 px/s
+  moveBounce: true,  // 新建移动锚点默认边界反弹（关掉 = 和粒子一样从另一侧穿出来）
+  moveRand: true,    // 新建移动锚点默认「方向随机」：撞边 / 每走一段就换方向
+  MOVE_WANDER: 800,  // 穿墙模式下每隔多少像素随机一次方向（撞边模式下只看撞击）
+
   controls: `
     <label class="ctl">粒子<input id="pCount" type="range" min="200" max="6400" step="200" value="1100"><span class="val" id="pCountV">1100</span></label>
     <label class="ctl" title="粒子数上限，可直接输入（200–100000）；调低会立刻裁掉多出来的粒子">上限<input id="pMaxP" type="number" min="200" max="100000" step="100" value="6400"></label>
@@ -499,9 +525,10 @@ const Particles = {
       <button class="btn" id="pPlaceA">+吸引 1</button>
       <button class="btn" id="pPlaceR">+排斥 2</button>
       <button class="btn" id="pPlaceB">+爆炸 3</button>
+      <button class="btn" id="pPlaceM" title="移动锚点：和普通锚点一样能吸引/排斥/爆炸，但自己会走（Y）">+移动 Y</button>
       <button class="btn" id="pClearA">清锚点</button>
       <label class="ctl" title="只影响之后新建的锚点">新周期<input id="pPeriod" type="range" min="200" max="3000" step="50" value="1200"><span class="val" id="pPeriodV">1.2s</span></label>
-      <label class="ctl" title="一个周期里「开着」的时间占比，只影响之后新建的锚点">新占空<input id="pDuty" type="range" min="5" max="90" value="30"><span class="val" id="pDutyV">30%</span></label>
+      <label class="ctl" title="一个周期里「开着」的时间占比，只影响之后新建的锚点">新占空<input id="pDuty" type="range" min="5" max="99.9" step="0.1" value="30"><span class="val" id="pDutyV">30%</span></label>
       <select id="pBulkType" title="选择要批量套用的锚点类型">
         <option value="all">全部锚点</option>
         <option value="attract">吸引锚点</option>
@@ -525,10 +552,11 @@ const Particles = {
     </div>
 
     <div class="pop" id="popEvent">
-      <div class="pophead">事件 <span>黑洞 / 光线 / 湮灭，都是限时的</span></div>
+      <div class="pophead">事件 <span>黑洞 / 光线 / 湮灭；黑洞可以设成无限寿命</span></div>
       <button class="btn" id="pBlackhole" title="进入黑洞模式：左键单击放置一个黑洞（最多 5 个）；黑洞之间会互相绕转、衰减并合">黑洞 B</button>
       <button class="btn" id="pAnnHole" title="湮灭黑洞模式：左键单击放置一个湮灭黑洞（吃普通粒子、吞湮灭粒子；撞上普通黑洞会同归于尽）">湮灭洞 N</button>
       <label class="ctl" title="只影响之后新放的黑洞；已经在场上的黑洞寿命不变">洞寿<input id="pBhLife" type="range" min="3" max="30" step="1" value="10"><span class="val" id="pBhLifeV">10s</span></label>
+      <button class="btn" id="pBhInfinite" title="无限寿命：开=场上所有黑洞（普通 / 湮灭）都不再倒计时，永久存在；关=从此刻起按「洞寿」+ 已吞加成重新计时">无限寿命</button>
       <button class="btn on" id="pBhBounce" title="黑洞碰到画布边缘时：开=反弹；关=像粒子一样从另一侧出现">边界反弹</button>
       <label class="ctl" title="黑洞本体（事件视界）的不透明度：0=完全透明，1=漆黑。只影响黑盘，光圈和粒子不受影响">洞面<input id="pBhOpacity" type="range" min="0" max="1" step="0.05" value="0.85"><span class="val" id="pBhOpacityV">85%</span></label>
       <button class="btn" id="pCollapse" title="开启后，≥1500 个粒子（或湮灭粒子）被压缩在一起会自发坍缩成黑洞；之后每吞进 500 个粒子，剩余寿命 +1 秒">坍缩成洞</button>
@@ -750,10 +778,12 @@ const Particles = {
     return this.hitAnchor(s.x, s.y);
   },
 
-  newAnchor(x, y, mode) {
+  newAnchor(x, y, mode, kind) {
     const period = this.period;
-    return {
+    const a = {
       x, y, mode,
+      kind: kind || "",       // "" = 普通锚点，"move" = 移动锚点
+      ox: x, oy: y,           // 出生位置：重置时移动锚点回到这里
       period,
       duty: this.duty,
       // 每个锚点自带三种模式的力度，切换模式不会互相污染
@@ -767,6 +797,15 @@ const Particles = {
       active: false,
       warm: 0,
     };
+    if (kind === "move") {
+      a.dir = Math.random() * Math.PI * 2;   // 方向随机，卡片里可以改
+      a.speed = this.moveSpeed;
+      a.moving = true;
+      a.bounce = this.moveBounce;
+      a.randDir = this.moveRand;             // 随机方向开关：撞边/每走一段换一次
+      a.wander = 0;                          // 穿墙模式下已走的距离（到 MOVE_WANDER 换向）
+    }
+    return a;
   },
 
   /** 该锚点当前周期的力度（按模式取）。 */
@@ -782,7 +821,90 @@ const Particles = {
 
   addAnchor(x, y, mode) {
     this.anchors.push(this.newAnchor(x, y, mode));
-    showToast("锚点 +1 · 周期 " + (this.period / 1000).toFixed(1) + "s · 占空 " + Math.round(this.duty * 100) + "%");
+    showToast("锚点 +1 · 周期 " + (this.period / 1000).toFixed(1) + "s · 占空 " + dutyPct(this.duty));
+  },
+
+  /* ---------------------------------------------------------------------
+   * 移动锚点
+   *
+   * 和普通锚点共用 `anchors` 数组、共用周期/占空/力度，区别只有 `kind: "move"`：
+   * 每帧按 `dir`（弧度）和 `speed`（px/s）自己走，边界可反弹、也可像粒子一样穿到另一侧。
+   * 因为它就是普通锚点，`forceSources()` 会自动把它算进吸引/排斥的力源里 —— 一行都不用改。
+   * ------------------------------------------------------------------- */
+
+  addMover(x, y) {
+    const a = this.newAnchor(x, y, "attract", "move");
+    this.anchors.push(a);
+    this.select(a);
+    this.syncUI();
+    showToast("移动锚点 +1 · 方向随机 · 卡片里可调方向 / 速度 / 边界反弹");
+  },
+
+  toggleMoveMode() {
+    this.moveMode = !this.moveMode;
+    if (this.moveMode) {
+      this.placeMode = "";
+      this.bhMode = false;
+      this.rayMode = false;
+      this.annMode = false;
+      this.annBhMode = false;
+      this.emitMode = false;
+      this.rayDrag = null;
+    }
+    this.syncUI();
+    showToast(this.moveMode
+      ? "移动锚点模式：左键单击放置（放下去就自己走；Y 退出）"
+      : "移动锚点模式：关");
+  },
+
+  /**
+   * 每帧推进移动锚点。放在 tickAnchors 之前：爆炸锚点要按新位置炸。
+   *
+   * 方向怎么变，看两个开关：
+   * - `randDir` 开：撞边界时随机一次；穿墙模式下每走 `MOVE_WANDER` 像素随机一次；
+   * - `randDir` 关：撞边界按角度反射，穿墙模式下方向永远不变。
+   */
+  updateMovers(dt) {
+    const m = 16;                     // 贴边留一点余量，别让圆心跑到画布外半格
+    const TAU = Math.PI * 2;
+    for (const a of this.anchors) {
+      if (a.kind !== "move" || !a.moving || !a.speed) continue;
+      const step = a.speed * dt;
+      a.x += Math.cos(a.dir) * step;
+      a.y += Math.sin(a.dir) * step;
+
+      if (a.bounce) {
+        let hitX = false, hitY = false;
+        if (a.x < m) { a.x = m; hitX = true; }
+        else if (a.x > W - m) { a.x = W - m; hitX = true; }
+        if (a.y < m) { a.y = m; hitY = true; }
+        else if (a.y > H - m) { a.y = H - m; hitY = true; }
+        if (hitX || hitY) {
+          a.wander = 0;
+          if (a.randDir) {
+            // 随机方向开：撞击点直接换一个新方向（撞角也只换一次，不叠加）
+            a.dir = Math.random() * TAU;
+          } else {
+            // 随机方向关：正常反射。x 分量取反 = 方向变成 π−dir；y 分量取反 = 方向取负
+            if (hitX) a.dir = Math.PI - a.dir;
+            if (hitY) a.dir = -a.dir;
+          }
+        }
+      } else {
+        // 回卷：和粒子一致，从另一侧出来
+        if (a.x < -m) a.x = W + m; else if (a.x > W + m) a.x = -m;
+        if (a.y < -m) a.y = H + m; else if (a.y > H + m) a.y = -m;
+        // 穿墙没有撞边这个事件，就按路程隔一段换一次方向（随机方向关着时永远不变）
+        if (a.randDir) {
+          a.wander = (a.wander || 0) + step;
+          if (a.wander >= this.MOVE_WANDER) {
+            a.dir = Math.random() * TAU;
+            a.wander = 0;
+          }
+        }
+      }
+      a.dir = ((a.dir % TAU) + TAU) % TAU;
+    }
   },
 
   /**
@@ -943,7 +1065,7 @@ const Particles = {
           <button class="btn" data-mode="burst">爆炸</button>
         </div>
         <div class="row">周期<input id="acPeriod" type="range" min="200" max="3000" step="50"><span class="val" id="acPeriodV"></span></div>
-        <div class="row" title="一个周期里「开着」的时间占比：30% = 周期 1.2s 里亮 0.36s">占空<input id="acDuty" type="range" min="5" max="90"><span class="val" id="acDutyV"></span></div>
+        <div class="row" title="一个周期里「开着」的时间占比：30% = 周期 1.2s 里亮 0.36s；99.9% 几乎常开">占空<input id="acDuty" type="range" min="5" max="99.9" step="0.1"><span class="val" id="acDutyV"></span></div>
         <div class="row"><span id="acPowerL">引力</span><input id="acPower" type="range" min="0" max="520" step="5"><span class="val" id="acPowerV"></span></div>
       </div>
       <div id="acAnnBody" style="display:none">
@@ -955,6 +1077,12 @@ const Particles = {
         <div class="row"><span>状态</span><button class="btn" id="acEmitOn">关闭</button></div>
         <div class="row" title="开启后每秒朝随机方向吐出多少个基本粒子">每秒<input id="acEmitRate" type="range" min="1" max="200" step="1"><span class="val" id="acEmitRateV"></span></div>
         <div class="row" title="吐出粒子的出手速度 px/s（之后和普通粒子一样受引力和阻尼）">射速<input id="acEmitSpeed" type="range" min="30" max="1200" step="10"><span class="val" id="acEmitSpeedV"></span></div>
+      </div>
+      <div id="acMoveBody" style="display:none">
+        <div class="row"><span>移动</span><button class="btn" id="acMoveOn">移动中</button><button class="btn" id="acMoveRand" title="开：撞边界时随机一次方向，穿墙时每走一段也随机一次；关：按角度反弹，方向永远不变">随机方向</button></div>
+        <div class="row" title="移动方向：0° 向右、90° 向下（画布坐标）">方向<input id="acMoveDir" type="range" min="0" max="359" step="1"><span class="val" id="acMoveDirV"></span></div>
+        <div class="row" title="移动速度 px/s">速度<input id="acMoveSpeed" type="range" min="10" max="600" step="5"><span class="val" id="acMoveSpeedV"></span></div>
+        <div class="row"><span>边界</span><button class="btn" id="acMoveBounce">反弹</button></div>
       </div>
       <div class="foot">
         <button class="btn" id="acRestart">重启此点</button>
@@ -982,6 +1110,7 @@ const Particles = {
     card.anchorBody.style.display = special ? "none" : "";
     card.annBody.style.display = isAnn ? "" : "none";
     card.emitBody.style.display = isEmit ? "" : "none";
+    card.moveBody.style.display = this.isMover(a) ? "" : "none";
     card.restart.style.display = special ? "none" : "";
 
     if (isAnn) {
@@ -1024,13 +1153,33 @@ const Particles = {
     const idx = this.anchors.indexOf(a) + 1;
     const label = a.mode === "attract" ? "吸引" : a.mode === "repel" ? "排斥" : "爆炸";
     const color = a.mode === "attract" ? "#6ea8fe" : a.mode === "repel" ? "#ff965a" : "#ff5a78";
-    card.title.textContent = "锚点 " + idx + " / " + this.anchors.length + " · " + label;
+    card.title.textContent = "锚点 " + idx + " / " + this.anchors.length + " · " + label
+      + (this.isMover(a) ? " · 移动" : "");
     card.dot.style.background = color;
     card.dot.style.boxShadow = "0 0 9px " + color;
     card.period.value = a.period;
     card.periodV.textContent = (a.period / 1000).toFixed(1) + "s";
-    card.duty.value = Math.round(a.duty * 100);
-    card.dutyV.textContent = Math.round(a.duty * 100) + "%";
+    card.duty.value = String(Math.round(a.duty * 1000) / 10);
+    card.dutyV.textContent = dutyPct(a.duty);
+
+    if (this.isMover(a)) {
+      const deg = Math.round((a.dir * 180) / Math.PI) % 360;
+      card.moveOn.textContent = a.moving ? "移动中" : "已暂停";
+      card.moveOn.classList.toggle("on", a.moving);
+      card.moveDir.value = String(deg);
+      card.moveDirV.textContent = deg + "°";
+      card.moveSpeed.value = String(a.speed);
+      card.moveSpeedV.textContent = a.speed + "px/s";
+      card.moveBounce.textContent = a.bounce ? "反弹" : "穿墙";
+      card.moveBounce.classList.toggle("on", a.bounce);
+      card.moveRand.textContent = a.randDir ? "随机方向" : "固定方向";
+      card.moveRand.classList.toggle("on", a.randDir);
+      card.tip.textContent = "移动锚点：和普通锚点一样能吸引/排斥/爆炸，但自己会走。"
+        + "方向可以手动拖（0° 向右、90° 向下）。「随机方向」是个开关："
+        + "开着时撞到边界就随机换一个方向、穿墙模式下每走 " + this.MOVE_WANDER + "px 也换一次；"
+        + "关掉则撞边按角度反弹、穿墙时方向始终不变。速度 10–600 px/s，边界可选反弹 / 穿墙。"
+        + "「套用同类」会把这一整份设置复制给其它移动锚点。";
+    }
 
     const isBurst = a.mode === "burst";
     card.power.min = isBurst ? 1 : 0;
@@ -1039,8 +1188,11 @@ const Particles = {
     card.powerL.textContent = isBurst ? "爆力" : a.mode === "repel" ? "斥力" : "引力";
     card.power.value = a.powers[a.mode];
     card.powerV.textContent = a.powers[a.mode];
-    card.tip.textContent = "只改这一个锚点：每个点有自己的一套力度（吸引/排斥/爆炸各记一份），切换模式不会互相覆盖。"
-      + "「套用同类」把这套参数同步给所有同类型锚点（相位保留）。Del 或下方「删除」删掉此点。";
+    // 移动锚点的卡片底部说明在上面已经写好了，别再被通用的那段盖掉
+    if (!this.isMover(a)) {
+      card.tip.textContent = "只改这一个锚点：每个点有自己的一套力度（吸引/排斥/爆炸各记一份），切换模式不会互相覆盖。"
+        + "「套用同类」把这套参数同步给所有同类型锚点（相位保留）。Del 或下方「删除」删掉此点。";
+    }
 
     card.el.querySelectorAll(".seg .btn").forEach((b) => {
       b.classList.toggle("on", b.dataset.mode === a.mode);
@@ -1055,6 +1207,7 @@ const Particles = {
       this.annMode = false;
       this.annBhMode = false;
       this.emitMode = false;
+      this.moveMode = false;
       this.rayDrag = null;
     }
     this.syncUI();
@@ -1067,10 +1220,11 @@ const Particles = {
     const hidden = !document.body.classList.contains("ui-hidden");
     // 只收掉"放看不见的锚点"的模式；黑洞 / 湮灭洞 / 光线这类放出来就看得见的事件模式保留，
     // 这样按 H 之后还能继续点画布加洞（和原来是同一个行为，湮灭洞现在也对齐了）。
-    if (hidden && (this.placeMode || this.annMode || this.emitMode)) {
+    if (hidden && (this.placeMode || this.annMode || this.emitMode || this.moveMode)) {
       this.placeMode = "";
       this.annMode = false;
       this.emitMode = false;
+      this.moveMode = false;
       this.syncUI();
     }
     toggleUI(hidden);
@@ -1101,18 +1255,27 @@ const Particles = {
     return mode === "attract" ? "吸引" : mode === "repel" ? "排斥" : "爆炸";
   },
 
+  /** 黑洞寿命的文字形式：无限寿命显示 ∞，否则整秒。 */
+  bhLifeText(ms) {
+    return ms === Infinity ? "∞" : Math.round(ms / 1000) + "s";
+  },
+
   /**
    * 一键把一套参数套用到指定类型的锚点。
    *
    * `src` 为空：用面板上的「新周期 / 新占空 / 三个力度滑块」（也就是新锚点的默认值）；
    * 传了 `src`（卡片里选中的锚点）：用它自己的那一套，方便"调好一个，同步同类"。
    *
+   * 传了 `src` 时**只作用于同一种 kind**（固定锚点 / 移动锚点互不影响）：卡片的「套用同类」
+   * 是"同类"，固定锚点不该改到移动锚点，反之亦然。面板的批量（没有 src）仍按模式作用于全部。
+   *
    * 只改 period / duty / powers，**不动 epoch**：各锚点之间的相位差是"波"的来源，
    * 顺手归零会把整片点阵拉成同一个节拍。
    */
   applyBulk(type, src) {
     const modes = type === "all" ? ["attract", "repel", "burst"] : [type];
-    const targets = this.anchors.filter((a) => modes.includes(a.mode));
+    const targets = this.anchors.filter((a) => modes.includes(a.mode)
+      && (!src || a.kind === src.kind));
     const label = type === "all" ? "全部" : this.modeLabel(type);
     if (!targets.length) {
       showToast("没有【" + label + "】锚点可改");
@@ -1132,7 +1295,7 @@ const Particles = {
     }
 
     showToast("已套用 " + targets.length + " 个【" + label + "】锚点 · 周期 "
-      + (period / 1000).toFixed(1) + "s · 占空 " + Math.round(duty * 100) + "%"
+      + (period / 1000).toFixed(1) + "s · 占空 " + dutyPct(duty)
       + (src ? " · 力度同当前选中点" : type === "all" ? " · 力度取各自滑块" : " · 力度 " + powerFor(type)));
     this.syncUI();
   },
@@ -1145,6 +1308,43 @@ const Particles = {
     }
     showToast("已套用 " + this.annihilators.length + " 个湮灭锚点 · 每秒 "
       + src.rate + " 个 · 射速 " + src.speed + "px/s");
+    this.syncUI();
+  },
+
+  /**
+   * 移动锚点的「套用同类」：同类 = 所有移动锚点，**整份参数都复制**。
+   *
+   * 只认 `kind: "move"`，**不看 `moving`**：用「移动中」暂停只是停下不动，它仍然是移动锚点，
+   * 批量套用时照样算一份。
+   *
+   * 它比普通锚点多出方向 / 速度 / 走停 / 边界四个字段，只同步周期占空力度的话，
+   * 点一次「套用同类」看不出任何变化（那些本来就在同步）。所以这里连模式、三种力度、
+   * 移动参数一起给过去；只有 `epoch`（相位）和出生点 `ox/oy` 各留各的。
+   */
+  applyMoverBulk(src) {
+    const others = this.anchors.filter((a) => a.kind === "move" && a !== src);
+    if (!others.length) {
+      showToast("只有一个移动锚点，没有可套用的对象");
+      return;
+    }
+    for (const a of others) {
+      a.mode = src.mode;
+      a.period = src.period;
+      a.duty = src.duty;
+      a.powers.attract = src.powers.attract;
+      a.powers.repel = src.powers.repel;
+      a.powers.burst = src.powers.burst;
+      a.dir = src.dir;
+      a.speed = src.speed;
+      a.moving = src.moving;
+      a.bounce = src.bounce;
+      a.randDir = src.randDir;
+      a.wander = 0;
+    }
+    showToast("已套用 " + others.length + " 个移动锚点 · " + this.modeLabel(src.mode)
+      + " · 周期 " + (src.period / 1000).toFixed(1) + "s · 占空 " + dutyPct(src.duty)
+      + " · 方向 " + Math.round((src.dir * 180) / Math.PI) + "° · 速度 " + src.speed + "px/s"
+      + " · " + (src.bounce ? "反弹" : "穿墙") + " · " + (src.moving ? "移动中" : "已暂停"));
     this.syncUI();
   },
 
@@ -1178,6 +1378,7 @@ const Particles = {
       this.annMode = false;
       this.annBhMode = false;
       this.emitMode = false;
+      this.moveMode = false;
       this.rayDrag = null;
     }
     this.syncUI();
@@ -1195,6 +1396,7 @@ const Particles = {
       this.rayMode = false;
       this.annMode = false;
       this.emitMode = false;
+      this.moveMode = false;
       this.rayDrag = null;
     }
     this.syncUI();
@@ -1221,7 +1423,7 @@ const Particles = {
     const cx = x === undefined ? rand(W * 0.3, W * 0.7) : x;
     const cy = y === undefined ? rand(H * 0.3, H * 0.7) : y;
     const ann = kind === "ann";
-    const life = this.bhLife;
+    const life = this.bhInfinite ? Infinity : this.bhLife;
 
     // 光圈粒子不在 this.list 里，也不占全局粒子名额：粒子数拉满时黑洞散开仍会多出新粒子
     const ring = [];
@@ -1253,7 +1455,7 @@ const Particles = {
     this.blackholes.push(bh);
     this.orbitNewBlackhole(bh);
     showToast((ann ? "湮灭黑洞 +1 · 引力 " : "黑洞 +1 · 引力 ") + Math.round(power) + " · 寿命 "
-      + (life / 1000).toFixed(0) + "s（每吞 " + this.BH_FEED + " 个 +1s）"
+      + (life === Infinity ? "∞（无限）" : (life / 1000).toFixed(0) + "s（每吞 " + this.BH_FEED + " 个 +1s）")
       + " · " + this.blackholes.length + "/" + this.MAX_BH);
     this.syncUI();
     return bh;
@@ -1271,6 +1473,32 @@ const Particles = {
     this.bhBounce = !this.bhBounce;
     this.syncUI();
     showToast(this.bhBounce ? "黑洞边界：反弹" : "黑洞边界：从另一侧出现（和粒子一致）");
+  },
+
+  /**
+   * 无限寿命开关：普通黑洞和湮灭黑洞**共用**这一个选项。
+   *
+   * 对场上已有的洞立刻生效：
+   * - 开：`life = Infinity`，`age` 继续累加但永远到不了终点，HUD 显示 ∞；
+   * - 关：从此刻起重新计时 —— `life = age + 洞寿 + 已吞加成`，所以"已经吞出来的时间"不会白吞。
+   *
+   * 合并时 `life` 取两者剩余更久的那个，碰到 Infinity 自然是 Infinity；质量、动量、吞数、
+   * 光圈这些照常合并，不受影响。
+   */
+  toggleBhInfinite() {
+    this.bhInfinite = !this.bhInfinite;
+    for (const bh of this.blackholes) {
+      if (this.bhInfinite) {
+        bh.life = Infinity;
+      } else {
+        const earned = Math.floor(bh.swallowed / this.BH_FEED) * 1000;
+        bh.life = bh.age + this.bhLife + earned;
+      }
+    }
+    this.syncUI();
+    showToast(this.bhInfinite
+      ? "无限寿命：开 · 普通 / 湮灭黑洞都不再倒计时（场上已有的也生效）"
+      : "无限寿命：关 · 现有黑洞从此刻起按洞寿重新计时");
   },
 
   /**
@@ -1296,7 +1524,7 @@ const Particles = {
     const bh = this.spawnBlackhole(hit.x, hit.y, annHit ? "ann" : undefined);
     if (bh) {
       showToast((annHit ? "湮灭粒子坍缩成湮灭黑洞 · " : "粒子坍缩成黑洞 · ") + hit.n + " 个粒子 · 寿命 "
-        + (bh.life / 1000).toFixed(0) + "s");
+        + this.bhLifeText(bh.life));
     }
   },
 
@@ -1674,6 +1902,7 @@ const Particles = {
       this.annMode = false;
       this.annBhMode = false;
       this.emitMode = false;
+      this.moveMode = false;
     }
     this.rayDrag = null;
     this.syncUI();
@@ -1819,6 +2048,7 @@ const Particles = {
       this.rayMode = false;
       this.annBhMode = false;
       this.emitMode = false;
+      this.moveMode = false;
       this.rayDrag = null;
     }
     this.syncUI();
@@ -1862,6 +2092,7 @@ const Particles = {
       this.rayMode = false;
       this.annMode = false;
       this.annBhMode = false;
+      this.moveMode = false;
       this.rayDrag = null;
     }
     this.syncUI();
@@ -1894,6 +2125,10 @@ const Particles = {
     }
   },
 
+  isMover(a) {
+    return !!a && a.kind === "move";
+  },
+
   isEmit(a) {
     return !!a && this.emitters.includes(a);
   },
@@ -1920,8 +2155,12 @@ const Particles = {
    * 释放锚点的发射：吐出来的是**真正的普通粒子**（进 `list`、占粒子上限、
    * 吃引力和阻尼、可以被黑洞/湮灭粒子吃掉，但自己不会过期）。
    * 粒子数到上限就暂停发射，避免把 maxP 顶穿。
+   *
+   * `tctx` 只在 `frame()` 里传：出生这一帧就把粒子画在锚点正中心。
+   * 不画的话，新粒子要等下一帧积分完才第一次可见，首个可见点已经偏出 `速度×dt` 几像素，
+   * 看起来就像"从圆圈边缘冒出来"（湮灭粒子有 `px → x` 的拖尾线，天然没有这个缺口）。
    */
-  updateEmitters(dt) {
+  updateEmitters(dt, tctx) {
     const ems = this.emitters;
     if (!ems.length) return;
     let added = 0;
@@ -1934,10 +2173,19 @@ const Particles = {
         if (this.list.length >= this.maxP) { e.emit = 0; break; }
         const ang = Math.random() * Math.PI * 2;
         const sp = e.speed / 60;          // px/s → 每帧像素
-        const p = this.make(e.x + Math.cos(ang) * 10, e.y + Math.sin(ang) * 10);
+        // 和湮灭粒子一样从**锚点正中心**出来：以前偏了 10px，两种发射点的观感对不上
+        const p = this.make(e.x, e.y);
         p.vx = Math.cos(ang) * sp;
         p.vy = Math.sin(ang) * sp;
         this.list.push(p);
+        if (tctx) {
+          // 出生点补一格：和 simulate 里画粒子用的是同一个取色口、同一个尺寸
+          const size = sp > 6 ? 2.2 : 1.6;
+          tctx.globalCompositeOperation = "lighter";
+          tctx.fillStyle = this.colorOf(p, sp);
+          tctx.fillRect(e.x, e.y, size, size);
+          tctx.globalCompositeOperation = "source-over";
+        }
         added++;
       }
     }
@@ -2183,6 +2431,8 @@ const Particles = {
       a.epoch = t;
       a.active = false;
       a.warm = 0;
+      // 移动锚点回到出生位置（方向和速度保留：那是玩家调好的）
+      if (a.kind === "move") { a.x = a.ox; a.y = a.oy; a.wander = 0; }
     }
     const parts = [];
     if (this.anchors.length) parts.push(this.anchors.length + " 个锚点同步重启");
@@ -2202,12 +2452,12 @@ const Particles = {
       grid: q("#pGrid"), mouse: q("#pMouse"), cursor: q("#pCursor"),
       colorMode: q("#pColorMode"), customWrap: q("#pCustomWrap"),
       colorA: q("#pColorA"), colorB: q("#pColorB"),
-      pa: q("#pPlaceA"), pr: q("#pPlaceR"), pb: q("#pPlaceB"),
+      pa: q("#pPlaceA"), pr: q("#pPlaceR"), pb: q("#pPlaceB"), pm: q("#pPlaceM"),
       period: q("#pPeriod"), periodV: q("#pPeriodV"),
       duty: q("#pDuty"), dutyV: q("#pDutyV"),
       bulkType: q("#pBulkType"), bulkGo: q("#pBulkGo"),
       blackhole: q("#pBlackhole"), annHole: q("#pAnnHole"), ray: q("#pRay"), ann: q("#pAnn"), emit: q("#pEmit"),
-      bhLife: q("#pBhLife"), bhLifeV: q("#pBhLifeV"), collapse: q("#pCollapse"),
+      bhLife: q("#pBhLife"), bhLifeV: q("#pBhLifeV"), bhInfinite: q("#pBhInfinite"), collapse: q("#pCollapse"),
       bhBounce: q("#pBhBounce"),
       bhOpacity: q("#pBhOpacity"), bhOpacityV: q("#pBhOpacityV"),
       raySpeed: q("#pRaySpeed"), raySpeedV: q("#pRaySpeedV"),
@@ -2304,6 +2554,7 @@ const Particles = {
     ui.pa.addEventListener("click", () => this.setPlace("attract"), { signal });
     ui.pr.addEventListener("click", () => this.setPlace("repel"), { signal });
     ui.pb.addEventListener("click", () => this.setPlace("burst"), { signal });
+    ui.pm.addEventListener("click", () => this.toggleMoveMode(), { signal });
 
     q("#pClearA").addEventListener("click", () => {
       this.anchors.length = 0;
@@ -2319,7 +2570,7 @@ const Particles = {
 
     ui.duty.addEventListener("input", () => {
       this.duty = +ui.duty.value / 100;
-      ui.dutyV.textContent = ui.duty.value + "%";
+      ui.dutyV.textContent = dutyPct(this.duty);
     }, { signal });
 
     ui.bulkGo.addEventListener("click", () => this.applyBulk(ui.bulkType.value), { signal });
@@ -2329,6 +2580,7 @@ const Particles = {
     ui.emit.addEventListener("click", () => this.toggleEmitMode(), { signal });
     ui.collapse.addEventListener("click", () => this.toggleCollapse(), { signal });
     ui.bhBounce.addEventListener("click", () => this.toggleBhBounce(), { signal });
+    ui.bhInfinite.addEventListener("click", () => this.toggleBhInfinite(), { signal });
     ui.bhOpacity.value = this.bhOpacity;
     ui.bhOpacityV.textContent = Math.round(this.bhOpacity * 100) + "%";
     ui.bhOpacity.addEventListener("input", () => {
@@ -2375,6 +2627,14 @@ const Particles = {
       emitRateV: cardEl.querySelector("#acEmitRateV"),
       emitSpeed: cardEl.querySelector("#acEmitSpeed"),
       emitSpeedV: cardEl.querySelector("#acEmitSpeedV"),
+      moveBody: cardEl.querySelector("#acMoveBody"),
+      moveOn: cardEl.querySelector("#acMoveOn"),
+      moveRand: cardEl.querySelector("#acMoveRand"),
+      moveDir: cardEl.querySelector("#acMoveDir"),
+      moveDirV: cardEl.querySelector("#acMoveDirV"),
+      moveSpeed: cardEl.querySelector("#acMoveSpeed"),
+      moveSpeedV: cardEl.querySelector("#acMoveSpeedV"),
+      moveBounce: cardEl.querySelector("#acMoveBounce"),
       restart: cardEl.querySelector("#acRestart"),
       tip: cardEl.querySelector("#acTip"),
       period: cardEl.querySelector("#acPeriod"),
@@ -2469,6 +2729,48 @@ const Particles = {
       this.syncCard();
     }, { signal });
 
+    // —— 移动锚点：走/停、方向、随机方向、速度、边界 ——
+    this.card.moveOn.addEventListener("click", () => {
+      const a = this.selected;
+      if (!this.isMover(a)) return;
+      a.moving = !a.moving;
+      this.syncCard();
+      showToast(a.moving ? "移动锚点：继续移动" : "移动锚点：已暂停（再点一次继续）");
+    }, { signal });
+
+    this.card.moveDir.addEventListener("input", () => {
+      const a = this.selected;
+      if (!this.isMover(a)) return;
+      a.dir = (+this.card.moveDir.value) * Math.PI / 180;
+      this.syncCard();
+    }, { signal });
+
+    this.card.moveRand.addEventListener("click", () => {
+      const a = this.selected;
+      if (!this.isMover(a)) return;
+      a.randDir = !a.randDir;
+      a.wander = 0;                       // 重新开时从"这一段路"开始算
+      this.syncCard();
+      showToast(a.randDir
+        ? "随机方向：开（撞边随机；穿墙时每走 " + this.MOVE_WANDER + "px 换一次）"
+        : "随机方向：关（撞边按角度反弹，方向不再变）");
+    }, { signal });
+
+    this.card.moveSpeed.addEventListener("input", () => {
+      const a = this.selected;
+      if (!this.isMover(a)) return;
+      a.speed = +this.card.moveSpeed.value;
+      this.syncCard();
+    }, { signal });
+
+    this.card.moveBounce.addEventListener("click", () => {
+      const a = this.selected;
+      if (!this.isMover(a)) return;
+      a.bounce = !a.bounce;
+      this.syncCard();
+      showToast(a.bounce ? "边界：反弹" : "边界：从另一侧穿出来");
+    }, { signal });
+
     cardEl.querySelector("#acClose").addEventListener("click", () => this.select(null), { signal });
 
     cardEl.querySelector("#acDelete").addEventListener("click", () => {
@@ -2483,6 +2785,7 @@ const Particles = {
       if (!a) return;
       if (this.isAnn(a)) this.applyAnnBulk(a);
       else if (this.isEmit(a)) this.applyEmitBulk(a);
+      else if (this.isMover(a)) this.applyMoverBulk(a);
       else this.applyBulk(a.mode, a);
     }, { signal });
 
@@ -2615,15 +2918,18 @@ const Particles = {
     }
     ui.collapse.classList.toggle("on", this.collapseOn);
     ui.bhBounce.classList.toggle("on", this.bhBounce);
+    ui.bhInfinite.classList.toggle("on", this.bhInfinite);
     ui.pa.classList.toggle("on", this.placeMode === "attract");
     ui.pr.classList.toggle("on", this.placeMode === "repel");
     ui.pb.classList.toggle("on", this.placeMode === "burst");
+    ui.pm.classList.toggle("on", this.moveMode);
     canvas.classList.toggle("aim-cursor",
-      !!this.placeMode || this.rayMode || this.bhMode || this.annMode || this.annBhMode || this.emitMode);
+      !!this.placeMode || this.rayMode || this.bhMode || this.annMode || this.annBhMode
+      || this.emitMode || this.moveMode);
     // 光标隐身是独立开关：只是把 cursor 藏起来，不改变任何指针行为
     canvas.classList.toggle("no-cursor",
       this.cursorOff || (!this.mouseOn && !this.placeMode && !this.rayMode && !this.bhMode
-        && !this.annMode && !this.annBhMode && !this.emitMode));
+        && !this.annMode && !this.annBhMode && !this.emitMode && !this.moveMode));
 
     this.syncHud();
     this.syncCard();
@@ -2635,6 +2941,8 @@ const Particles = {
     const bits = ["粒子 " + this.list.length + "/" + this.maxP];
     if (this.gridOn) bits.push("网格 " + this.GRID + "px");
     if (this.anchors.length) bits.push("锚点 " + this.anchors.length);
+    const movers = this.anchors.filter((a) => a.kind === "move").length;
+    if (movers) bits.push("移动 ×" + movers);
     if (this.cursorOff) bits.push("鼠标隐身");
     if (this.rayMode) bits.push("光线模式");
     if (this.bhMode) bits.push("黑洞模式");
@@ -2649,7 +2957,9 @@ const Particles = {
         if (b.kind === "ann") ann++; else norm++;
       }
       const name = ann && norm ? "洞" : ann ? "湮灭洞" : "黑洞";
-      bits.push(name + " ×" + bhs.length + " · " + Math.max(0, Math.ceil(left / 1000)) + "s");
+      // 无限寿命时不显示倒计时：全部无限 → ∞；混着有限洞时取剩余最少的那个
+      const leftTxt = left === Infinity ? "∞" : Math.max(0, Math.ceil(left / 1000)) + "s";
+      bits.push(name + " ×" + bhs.length + " · " + leftTxt);
       if (fed) bits.push("已吞 " + fed);
     }
     if (this.rays.length) bits.push("光线 " + this.rays.length);
@@ -2665,7 +2975,7 @@ const Particles = {
       bits.push("释放点 ×" + ems.length + (on ? "（开 " + on + "）" : ""));
     }
     const active = this.anchors.length || this.gridOn || this.cursorOff || this.rayMode || this.bhMode
-      || this.annMode || this.annBhMode || this.emitMode
+      || this.annMode || this.annBhMode || this.emitMode || this.moveMode
       || this.collapseOn || bhs.length || this.rays.length || anns.length || ems.length;
     const text = active ? bits.join(" · ") : "";
     if (text !== this._hudText) {
@@ -2730,6 +3040,19 @@ const Particles = {
       if (this.annBhMode) {
         if (e.button !== 0) return;
         this.spawnBlackhole(p.x, p.y, "ann");
+        this.target.sign = 0;
+        return;
+      }
+
+      // 移动锚点模式：单击放置；点已有锚点就选中它去编辑
+      if (this.moveMode) {
+        if (e.button !== 0) return;
+        const hit = this.hitPointer(p.x, p.y);
+        if (hit) this.select(hit);
+        else {
+          const s = this.snap(p.x, p.y);
+          this.addMover(s.x, s.y);
+        }
         this.target.sign = 0;
         return;
       }
@@ -2866,6 +3189,8 @@ const Particles = {
         this.toggleAnnBhMode();
       } else if (k === "p" && !e.repeat) {
         this.toggleEmitMode();
+      } else if (k === "y" && !e.repeat) {
+        this.toggleMoveMode();
       } else if (k === "h") {
         this.toggleHidden();
       } else if (k === "1") this.setPlace("attract");
@@ -2885,6 +3210,7 @@ const Particles = {
         else if (this.annMode) this.toggleAnnMode();
         else if (this.annBhMode) this.toggleAnnBhMode();
         else if (this.emitMode) this.toggleEmitMode();
+        else if (this.moveMode) this.toggleMoveMode();
         else if (this.placeMode) { this.placeMode = ""; this.syncUI(); }
         else if (this.selected) this.select(null);
       }
@@ -2900,6 +3226,7 @@ const Particles = {
     this.annMode = false;
     this.annBhMode = false;
     this.emitMode = false;
+    this.moveMode = false;
     if (this._closePops) this._closePops();
     this.cancelEvents();
     this.select(null);
@@ -2929,6 +3256,8 @@ const Particles = {
     for (const a of this.anchors) {
       a.x *= sx;
       a.y *= sy;
+      // 移动锚点的出生点也要跟着缩放，否则重置会把它送回一个已经不在画布上的旧坐标
+      if (a.kind === "move") { a.ox *= sx; a.oy *= sy; }
     }
     for (const a of this.annihilators) {
       a.x *= sx;
@@ -3082,9 +3411,17 @@ const Particles = {
       ctx.lineDashOffset = 0;
 
       ctx.beginPath();
-      ctx.arc(e.x, e.y, on ? 4.5 : 3.4, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(" + rgb + "," + (on ? 0.95 : 0.55) + ")";
-      ctx.fill();
+      if (on) {
+        // 中心留空：粒子就是从这个孔里出来的，实心点会把"起点"盖住
+        ctx.arc(e.x, e.y, 5, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(" + rgb + ",0.95)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else {
+        ctx.arc(e.x, e.y, 3.4, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(" + rgb + ",0.55)";
+        ctx.fill();
+      }
 
       if (on) {
         // 三根向外的短线，像喷口
@@ -3235,6 +3572,35 @@ const Particles = {
       ctx.arc(a.x, a.y, hot ? 6 : 4, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(" + rgb + "," + (hot ? 1 : 0.55) + ")";
       ctx.fill();
+
+      if (a.kind === "move") {
+        // 方向箭头：一眼看出它正往哪走、快不快
+        const dx = Math.cos(a.dir), dy = Math.sin(a.dir);
+        const len = 22;
+        ctx.beginPath();
+        ctx.moveTo(a.x + dx * 9, a.y + dy * 9);
+        ctx.lineTo(a.x + dx * len, a.y + dy * len);
+        ctx.strokeStyle = "rgba(" + rgb + ",0.8)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(a.x + dx * len, a.y + dy * len);
+        ctx.lineTo(a.x + dx * (len - 6) - dy * 4.5, a.y + dy * (len - 6) + dx * 4.5);
+        ctx.lineTo(a.x + dx * (len - 6) + dy * 4.5, a.y + dy * (len - 6) - dx * 4.5);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(" + rgb + ",0.85)";
+        ctx.fill();
+        // 暂停时套一圈虚线，表示"它现在不走"
+        if (!a.moving) {
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, 17, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(200,215,240,0.5)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
 
       if (hover) {
         ctx.beginPath();
@@ -3438,6 +3804,7 @@ const Particles = {
   step(dt) {
     const k = clamp(dt * 60, 0.2, 3);
     this.time += dt * 1000;
+    this.updateMovers(dt);
     this.tickAnchors();
     this.updateBlackholes(dt);
     this.checkCollapse(dt);
@@ -3456,7 +3823,7 @@ const Particles = {
   forceSources() {
     const src = [];
     if (this.mouseOn && !this.placeMode && !this.rayMode && !this.bhMode && !this.annMode
-      && !this.annBhMode && !this.emitMode
+      && !this.annBhMode && !this.emitMode && !this.moveMode
       && this.target.sign !== 0 && this.hasPointer) {
       src.push({
         x: this.target.x, y: this.target.y,
@@ -3623,6 +3990,7 @@ const Particles = {
   frame(dt) {
     const k = clamp(dt * 60, 0.2, 3);
     this.time += dt * 1000;
+    this.updateMovers(dt);
     this.tickAnchors();
     this.updateBlackholes(dt);
     this.checkCollapse(dt);
@@ -3637,7 +4005,7 @@ const Particles = {
     this.simulate(k, tctx);
     tctx.globalCompositeOperation = "source-over";
     this.updateAnnihilation(dt, k);
-    this.updateEmitters(dt);
+    this.updateEmitters(dt, tctx);   // 传了 tctx：新粒子当场画在锚点正中心，首帧就看得到
     // 湮灭粒子也进拖尾画布（和普通粒子同一层），所以它要有尾巴就得画在这里
     this.drawAnnihilation(tctx);
 
@@ -3672,21 +4040,113 @@ const Particles = {
 
 /**
  * 生命游戏 —— 康威生命游戏，可直接用鼠标涂抹细胞。
- * 依赖：core/stage.js（canvas/ctx/W/H）、core/ui.js（hud/panelEl）。
+ *
+ * 让它"不无聊"的几件事（都是机制层面的，不是加滤镜）：
+ * 1. **出生/死亡动画**：新细胞闪一下、死掉的细胞留一小段时间的暖色残影 —— "代"这件事才看得见；
+ * 2. **存活曲线**：右上角一条最近 120 代的折线，死寂 / 周期 / 爆发一眼可见；
+ * 3. **环绕边界**：图案从另一侧穿回来，不再被边界吃掉（滑翔机能一直飞）；
+ * 4. **图案库**：滑翔机 / 轻飞船 / R-pentomino / 橡实 / 脉冲星 / 高斯机枪，一键盖在画布上；
+ *    R-pentomino 和橡实本身能跑几百代，比随机汤"有戏"；
+ * 5. **块状 soup 初始化**：全屏 26% 噪声会在 100 代内塌成静物，改成"几块地块"能活很久；
+ * 6. **自播种**：存活率掉到 2% 以下（但还没死绝）时自动补一块 soup，兜底不出现永久死寂。
+ *
+ * 依赖：core/stage.js（canvas/ctx/W/H）、core/ui.js（hud/showToast/panelEl）。
  */
 
 
 
+/** 图案库：字符画，O = 活细胞。 */
+const PATTERNS = {
+  glider: { label: "滑翔机", rows: [".O.", "..O", "OOO"] },
+  lwss: { label: "轻飞船", rows: [".O..O", "O....", "O...O", "OOOO."] },
+  r: { label: "R-pentomino", rows: [".OO", "OO.", ".O."] },
+  acorn: { label: "橡实 Acorn", rows: [".O.....", "...O...", "OO..OOO"] },
+  pulsar: {
+    label: "脉冲星",
+    rows: [
+      "..OOO...OOO..",
+      ".............",
+      "O....O.O....O",
+      "O....O.O....O",
+      "O....O.O....O",
+      "..OOO...OOO..",
+      ".............",
+      "..OOO...OOO..",
+      "O....O.O....O",
+      "O....O.O....O",
+      "O....O.O....O",
+      ".............",
+      "..OOO...OOO..",
+    ],
+  },
+  gun: {
+    label: "高斯机枪",
+    rows: [
+      "........................O...........",
+      "......................O.O...........",
+      "............OO......OO............OO",
+      "...........O...O....OO............OO",
+      "OO........O.....O...OO..............",
+      "OO........O...O.OO....O.O...........",
+      "..........O.....O.......O...........",
+      "...........O...O....................",
+      "............OO......................",
+    ],
+  },
+};
+
+/** 活细胞颜色：年龄 7 档 × 出生闪光 4 档，全部预生成字符串（每帧几千个细胞，别拼串）。 */
+const LIVE_COL = [];
+for (let a = 0; a <= 6; a++) {
+  for (let f = 0; f <= 3; f++) {
+    const fb = f / 3;
+    const light = Math.round(58 + a * 4 + fb * 18);
+    const alpha = Math.min(1, 0.42 + a * 0.1 + fb * 0.3).toFixed(2);
+    LIVE_COL.push("hsla(" + Math.round(196 - fb * 26) + ",88%," + light + "%," + alpha + ")");
+  }
+}
+/** 死亡残影：暖色 8 档。 */
+const GHOST_COL = [];
+for (let g = 0; g <= 7; g++) {
+  const k = g / 7;
+  GHOST_COL.push("hsla(24,90%," + Math.round(45 + k * 16) + "%," + (k * 0.5).toFixed(2) + ")");
+}
+
+/** 圆角矩形路径（本文件只需要给曲线卡片用）。 */
+function rrect(x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
 const Life = {
   id: "life",
   label: "生命游戏",
-  hint: "拖动鼠标画细胞 · 空格 暂停/继续 · 速度可调",
+  hint: "拖动鼠标画细胞 · 空格 暂停/继续 · R 随机 · C 清空 · 面板可换图案 / 环绕 / 密度",
+
   controls: `
     <button class="btn on" id="lToggle">暂停</button>
     <button class="btn" id="lStep">单步</button>
     <button class="btn" id="lRand">随机</button>
     <button class="btn" id="lClear">清空</button>
-    <label class="ctl">速度<input id="lSpeed" type="range" min="30" max="320" value="110"><span class="val" id="lSpeedV">110ms</span></label>
+    <label class="ctl">速度<input id="lSpeed" type="range" min="16" max="1000" step="2" value="110"><span class="val" id="lSpeedV">110ms</span></label>
+    <label class="ctl" title="地块内的填充概率">密度<input id="lDensity" type="range" min="5" max="45" value="26"><span class="val" id="lDensV">26%</span></label>
+    <button class="btn on" id="lWrap" title="边界环绕：图案从另一侧穿回来">环绕</button>
+    <button class="btn on" id="lSeed" title="存活率掉到 2% 以下时自动补一块 soup">自播种</button>
+    <select id="lPattern" title="在画布上盖一个经典图案（默认画布中央，鼠标在画布上就盖在鼠标处）">
+      <option value="">图案…</option>
+      <option value="glider">滑翔机</option>
+      <option value="lwss">轻飞船</option>
+      <option value="r">R-pentomino</option>
+      <option value="acorn">橡实 Acorn</option>
+      <option value="pulsar">脉冲星</option>
+      <option value="gun">高斯机枪</option>
+    </select>
   `,
 
   S: 12,
@@ -3695,12 +4155,21 @@ const Life = {
   cur: null,
   next: null,
   age: null,
+  heat: null,      // 死亡残影 0..1（按秒衰减）
+  flash: null,     // 出生闪光 0..1（比残影衰减快）
+  series: [],      // 最近 120 代的存活数
   gen: 0,
   running: true,
   interval: 110,
-  acc: 0,
+  acc: 0,          // 帧累加器：漏了它（undefined）会让 >= 判断永远为 false，游戏就不自动走了
+  density: 26,     // 地块内的填充概率（%）
+  wrap: true,      // 边界环绕
+  autoSeed: true,  // 快灭绝时自动补块
   paintVal: null,
+  hoverCell: null, // 鼠标所在的格子（放图案用）
   seeded: false,
+  _lastSeed: -999,
+  _t: 0,
 
   alloc() {
     const cols = Math.max(1, Math.ceil(W / this.S));
@@ -3729,84 +4198,223 @@ const Life = {
       }
     }
 
-    this.cols = cols; this.rows = rows;
-    this.cur = cur; this.age = age;
+    this.cols = cols;
+    this.rows = rows;
+    this.cur = cur;
+    this.age = age;
     this.next = new Uint8Array(cols * rows);
+    this.heat = new Float32Array(cols * rows);
+    this.flash = new Float32Array(cols * rows);
 
     if (!this.seeded) {
       this.seeded = true;
-      for (let i = 0; i < cur.length; i++) {
-        cur[i] = Math.random() < 0.26 ? 1 : 0;
-        age[i] = 1;
+      this.seedIslands();
+    }
+  },
+
+  /**
+   * 块状 soup：全屏均匀噪声会在 100 代内塌成静物（这就是"无聊"的根源），
+   * 改成几块矩形地块、地块内按密度撒 —— 活得更久，也给滑翔机留出空场。
+   */
+  seedIslands() {
+    const { cols, rows, cur, age } = this;
+    cur.fill(0);
+    age.fill(0);
+    const prob = this.density / 100;
+    const blocks = 4;
+    for (let b = 0; b < blocks; b++) {
+      const w = Math.max(4, Math.round(cols * (0.28 + Math.random() * 0.18)));
+      const h = Math.max(4, Math.round(rows * (0.32 + Math.random() * 0.22)));
+      const x0 = Math.floor(Math.random() * Math.max(1, cols - w));
+      const y0 = Math.floor(Math.random() * Math.max(1, rows - h));
+      for (let y = y0; y < Math.min(rows, y0 + h); y++) {
+        const row = y * cols;
+        for (let x = x0; x < Math.min(cols, x0 + w); x++) {
+          if (Math.random() < prob) {
+            cur[row + x] = 1;
+            age[row + x] = 1;
+          }
+        }
       }
     }
+    this.gen = 0;
+    this.series.length = 0;
+    if (this.heat) this.heat.fill(0);
+    if (this.flash) this.flash.fill(0);
+    this._lastSeed = -999;
   },
 
   clear() {
-    this.cur.fill(0); this.age.fill(0); this.gen = 0; this.render();
+    this.cur.fill(0);
+    this.age.fill(0);
+    if (this.heat) this.heat.fill(0);
+    if (this.flash) this.flash.fill(0);
+    this.gen = 0;
+    this.series.length = 0;
+    this.render();
+    this.stats();
   },
 
   randomize() {
-    for (let i = 0; i < this.cur.length; i++) {
-      this.cur[i] = Math.random() < 0.26 ? 1 : 0;
-      this.age[i] = 1;
+    this.seedIslands();
+    this.render();
+    this.stats();
+  },
+
+  /** 自播种：只在"还在活、但快灭了"时补一块，清空之后不会自己长回来。 */
+  maybeSeed(alive) {
+    if (!this.autoSeed) return;
+    const cells = this.cols * this.rows;
+    if (alive === 0 || alive > cells * 0.02) return;
+    if (this.gen - this._lastSeed < 40) return;
+    this._lastSeed = this.gen;
+    const prob = this.density / 100;
+    const w = Math.max(6, Math.round(this.cols * 0.18));
+    const h = Math.max(6, Math.round(this.rows * 0.22));
+    const x0 = Math.floor(Math.random() * Math.max(1, this.cols - w));
+    const y0 = Math.floor(Math.random() * Math.max(1, this.rows - h));
+    for (let y = y0; y < Math.min(this.rows, y0 + h); y++) {
+      const row = y * this.cols;
+      for (let x = x0; x < Math.min(this.cols, x0 + w); x++) {
+        if (Math.random() < prob) {
+          this.cur[row + x] = 1;
+          this.age[row + x] = 1;
+          this.flash[row + x] = 1;
+        }
+      }
     }
-    this.gen = 0; this.render();
+    showToast("快灭绝了 · 自动补了一块 soup");
   },
 
   step() {
-    const { cols, rows, cur, next, age } = this;
+    if (!this.cur) return;
+    const { cols, rows, cur, next, age, heat, flash, wrap } = this;
     for (let y = 0; y < rows; y++) {
+      const ym = y > 0 ? y - 1 : (wrap ? rows - 1 : -1);
+      const yp = y < rows - 1 ? y + 1 : (wrap ? 0 : -1);
+      const r0 = y * cols;
+      const rm = ym >= 0 ? ym * cols : 0;
+      const rp = yp >= 0 ? yp * cols : 0;
       for (let x = 0; x < cols; x++) {
+        const xm = x > 0 ? x - 1 : (wrap ? cols - 1 : -1);
+        const xp = x < cols - 1 ? x + 1 : (wrap ? 0 : -1);
         let n = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          const yy = y + dy;
-          if (yy < 0 || yy >= rows) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            if (!dx && !dy) continue;
-            const xx = x + dx;
-            if (xx < 0 || xx >= cols) continue;
-            n += cur[yy * cols + xx];
-          }
+        if (ym >= 0) {
+          if (xm >= 0) n += cur[rm + xm];
+          n += cur[rm + x];
+          if (xp >= 0) n += cur[rm + xp];
         }
-        const i = y * cols + x;
-        const alive = cur[i];
-        next[i] = alive ? (n === 2 || n === 3 ? 1 : 0) : (n === 3 ? 1 : 0);
+        if (xm >= 0) n += cur[r0 + xm];
+        if (xp >= 0) n += cur[r0 + xp];
+        if (yp >= 0) {
+          if (xm >= 0) n += cur[rp + xm];
+          n += cur[rp + x];
+          if (xp >= 0) n += cur[rp + xp];
+        }
+        const i = r0 + x;
+        const was = cur[i];
+        const now = was ? (n === 2 || n === 3 ? 1 : 0) : (n === 3 ? 1 : 0);
+        next[i] = now;
+        if (now) {
+          age[i] = Math.min(65535, age[i] + 1);
+          if (!was) flash[i] = 1;
+        } else {
+          if (was) heat[i] = 1;
+          age[i] = 0;
+        }
       }
-    }
-    for (let i = 0; i < next.length; i++) {
-      age[i] = next[i] ? Math.min(65535, age[i] + 1) : 0;
     }
     this.cur = next;
     this.next = cur;
     this.gen++;
-    this.render();
     this.stats();
+    this.maybeSeed(this.alive);
   },
 
   stats() {
     let alive = 0;
     for (let i = 0; i < this.cur.length; i++) alive += this.cur[i];
+    this.series.push(alive);
+    if (this.series.length > 120) this.series.shift();
+    this.alive = alive;
     hud("第 " + this.gen + " 代 · 存活 " + alive + " 个");
+  },
+
+  /** 面板开关的 DOM 状态：只在切换时调用（每帧调会白写 DOM）。 */
+  syncUI() {
+    const t = panelEl.querySelector("#lToggle");
+    if (t) {
+      t.textContent = this.running ? "暂停" : "继续";
+      t.classList.toggle("on", this.running);
+    }
+    const w = panelEl.querySelector("#lWrap");
+    if (w) w.classList.toggle("on", this.wrap);
+    const s = panelEl.querySelector("#lSeed");
+    if (s) s.classList.toggle("on", this.autoSeed);
   },
 
   render() {
     ctx.fillStyle = "#070910";
     ctx.fillRect(0, 0, W, H);
+    if (!this.cur) return;
 
-    const S = this.S, cols = this.cols, cur = this.cur, age = this.age;
+    const S = this.S, cols = this.cols, cur = this.cur, age = this.age, heat = this.heat, flash = this.flash;
 
-    for (let y = 0; y < this.rows; y++) {
-      for (let x = 0; x < cols; x++) {
-        const i = y * cols + x;
-        if (!cur[i]) continue;
-        const a = age[i];
-        const light = 58 + Math.min(6, a) * 4;
-        const alpha = Math.min(1, 0.42 + a * 0.10);
-        ctx.fillStyle = "hsla(196,88%," + light + "%," + alpha.toFixed(2) + ")";
-        ctx.fillRect(x * S + 1, y * S + 1, S - 2, S - 2);
+    // 死亡残影：暖色，按 heat 分 8 档
+    if (heat) {
+      for (let i = 0; i < heat.length; i++) {
+        const h = heat[i];
+        if (h < 0.02) continue;
+        const x = i % cols, y = (i / cols) | 0;
+        ctx.fillStyle = GHOST_COL[Math.min(7, (h * 7) | 0)];
+        ctx.fillRect(x * S + 2, y * S + 2, S - 4, S - 4);
       }
     }
+
+    // 活细胞：年龄 7 档 × 出生闪光 4 档
+    for (let i = 0; i < cur.length; i++) {
+      if (!cur[i]) continue;
+      const x = i % cols, y = (i / cols) | 0;
+      const a = age[i] > 6 ? 6 : age[i];
+      const f = flash ? Math.min(3, (flash[i] * 3) | 0) : 0;
+      ctx.fillStyle = LIVE_COL[a * 4 + f];
+      ctx.fillRect(x * S + 1, y * S + 1, S - 2, S - 2);
+    }
+
+    this.drawCurve();
+  },
+
+  /** 右上角的存活曲线：最近 120 代，卡片式。 */
+  drawCurve() {
+    const s = this.series;
+    if (s.length < 2) return;
+    const w = 168, h = 52;
+    const x = W - 24 - w, y = 14;
+    rrect(x, y, w, h, 10);
+    ctx.fillStyle = "rgba(8,10,16,0.72)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(28,34,49,0.9)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    let max = 1;
+    for (const v of s) if (v > max) max = v;
+    const px = (i) => x + 10 + (i / 119) * (w - 20);
+    const py = (v) => y + h - 9 - (v / max) * (h - 26);
+    ctx.beginPath();
+    for (let i = 0; i < s.length; i++) {
+      if (i === 0) ctx.moveTo(px(i), py(s[i]));
+      else ctx.lineTo(px(i), py(s[i]));
+    }
+    ctx.strokeStyle = "rgba(120,210,255,0.85)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "10px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = "rgba(140,160,200,0.7)";
+    ctx.fillText("存活曲线 · " + s.length + " 代 · 峰值 " + max, x + 10, y + 13);
   },
 
   paintAt(clientX, clientY) {
@@ -3817,20 +4425,51 @@ const Life = {
     const i = y * this.cols + x;
     this.cur[i] = this.paintVal;
     this.age[i] = this.paintVal ? 1 : 0;
+    if (this.flash && this.paintVal) this.flash[i] = 1;
     this.render();
     this.stats();
+  },
+
+  /** 把图案盖到鼠标处（鼠标不在画布上就盖在中央）。 */
+  stamp(key) {
+    const p = PATTERNS[key];
+    if (!p || !this.cur) return;
+    const h = p.rows.length;
+    const w = Math.max(...p.rows.map((r) => r.length));
+    const cx = this.hoverCell ? this.hoverCell.x : this.cols / 2;
+    const cy = this.hoverCell ? this.hoverCell.y : this.rows / 2;
+    const x0 = Math.round(cx - w / 2);
+    const y0 = Math.round(cy - h / 2);
+    let n = 0;
+    for (let y = 0; y < h; y++) {
+      const row = p.rows[y];
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== "O") continue;
+        const gx = ((x0 + x) % this.cols + this.cols) % this.cols;
+        const gy = ((y0 + y) % this.rows + this.rows) % this.rows;
+        const i = gy * this.cols + gx;
+        this.cur[i] = 1;
+        this.age[i] = 1;
+        this.flash[i] = 1;
+        n++;
+      }
+    }
+    this.render();
+    this.stats();
+    showToast("已放置：" + p.label + "（" + n + " 个细胞）");
   },
 
   mount(panel, signal) {
     const toggle = panel.querySelector("#lToggle");
     const speed = panel.querySelector("#lSpeed");
     const speedV = panel.querySelector("#lSpeedV");
-    const sync = () => {
-      toggle.textContent = this.running ? "暂停" : "继续";
-      toggle.classList.toggle("on", this.running);
-    };
+    const dens = panel.querySelector("#lDensity");
+    const densV = panel.querySelector("#lDensV");
+    const wrapBtn = panel.querySelector("#lWrap");
+    const seedBtn = panel.querySelector("#lSeed");
+    const pattern = panel.querySelector("#lPattern");
 
-    toggle.addEventListener("click", () => { this.running = !this.running; sync(); }, { signal });
+    toggle.addEventListener("click", () => { this.running = !this.running; this.syncUI(); }, { signal });
     panel.querySelector("#lStep").addEventListener("click", () => this.step(), { signal });
     panel.querySelector("#lRand").addEventListener("click", () => this.randomize(), { signal });
     panel.querySelector("#lClear").addEventListener("click", () => this.clear(), { signal });
@@ -3838,8 +4477,27 @@ const Life = {
       this.interval = +speed.value;
       speedV.textContent = speed.value + "ms";
     }, { signal });
+    dens.addEventListener("input", () => {
+      this.density = +dens.value;
+      densV.textContent = dens.value + "%";
+    }, { signal });
+    wrapBtn.addEventListener("click", () => {
+      this.wrap = !this.wrap;
+      this.syncUI();
+      showToast(this.wrap ? "边界环绕：开（图案会从另一侧穿回来）" : "边界环绕：关");
+    }, { signal });
+    seedBtn.addEventListener("click", () => {
+      this.autoSeed = !this.autoSeed;
+      this.syncUI();
+      showToast(this.autoSeed ? "自播种：开（快灭绝时自动补一块）" : "自播种：关");
+    }, { signal });
+    pattern.addEventListener("change", () => {
+      if (!pattern.value) return;
+      this.stamp(pattern.value);
+      pattern.value = "";
+    }, { signal });
 
-    sync();
+    this.syncUI();
   },
 
   enter(signal) {
@@ -3847,40 +4505,54 @@ const Life = {
     this.render();
     this.stats();
 
-    canvas.addEventListener("pointerdown", (e) => {
-      if (e.button === 2) return;
-      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    const cellAt = (e) => {
       const r = canvas.getBoundingClientRect();
       const x = Math.floor((e.clientX - r.left) / this.S);
       const y = Math.floor((e.clientY - r.top) / this.S);
-      if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
-      this.paintVal = this.cur[y * this.cols + x] ? 0 : 1;
+      if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return null;
+      return { x, y };
+    };
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) return;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      const c = cellAt(e);
+      if (!c) return;
+      this.paintVal = this.cur[c.y * this.cols + c.x] ? 0 : 1;
       this.paintAt(e.clientX, e.clientY);
     }, { signal });
 
     canvas.addEventListener("pointermove", (e) => {
+      const c = cellAt(e);
+      if (c) this.hoverCell = c;
       if (this.paintVal === null || e.buttons === 0) return;
       this.paintAt(e.clientX, e.clientY);
     }, { signal });
 
     const stop = () => { this.paintVal = null; };
     canvas.addEventListener("pointerup", stop, { signal });
-    canvas.addEventListener("pointerleave", stop, { signal });
+    canvas.addEventListener("pointerleave", () => { stop(); this.hoverCell = null; }, { signal });
 
     window.addEventListener("keydown", (e) => {
+      if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === "Space") {
         e.preventDefault();
         this.running = !this.running;
-        const t = panelEl.querySelector("#lToggle");
-        if (t) {
-          t.textContent = this.running ? "暂停" : "继续";
-          t.classList.toggle("on", this.running);
-        }
+        this.syncUI();
+        return;
       }
+      const k = e.key.toLowerCase();
+      if (k === "r") this.randomize();
+      else if (k === "c") this.clear();
+      else if (k === "s") this.step();
     }, { signal });
   },
 
-  exit() { this.paintVal = null; },
+  exit() {
+    this.paintVal = null;
+    this.hoverCell = null;
+  },
 
   resize() {
     this.alloc();
@@ -3888,12 +4560,25 @@ const Life = {
   },
 
   frame(dt) {
-    if (!this.running) return;
-    this.acc += dt * 1000;
-    if (this.acc >= this.interval) {
-      this.acc = 0;
-      this.step();
+    this._t += dt;
+    // 残影 / 闪光按秒衰减：暂停时也会淡下去，不会卡在亮斑上
+    const heatK = Math.max(0, 1 - dt * 2.6);
+    const flashK = Math.max(0, 1 - dt * 5.5);
+    if (this.heat) {
+      for (let i = 0; i < this.heat.length; i++) {
+        if (this.heat[i] > 0.01) this.heat[i] *= heatK; else this.heat[i] = 0;
+        if (this.flash[i] > 0.01) this.flash[i] *= flashK; else this.flash[i] = 0;
+      }
     }
+
+    if (this.running) {
+      this.acc = (this.acc || 0) + dt * 1000;
+      if (this.acc >= this.interval) {
+        this.acc = 0;
+        this.step();
+      }
+    }
+    this.render();
   },
 };
 
@@ -4215,6 +4900,821 @@ const Synth = {
 };
 
 /**
+ * 益智小游戏 —— 一个壳 + 若干局游戏，目前只有第一局「硬币谜题」。
+ *
+ * 谜题：10 枚硬币，其中 X 枚 A 面朝上（X 是公开的，牌面看不到）。
+ * 闭着眼分成两堆，如何保证两堆里 A 面的数量相同？
+ * 解法：取出 X 枚放进盒 2，再把盒 2 整盒翻面 —— 盒 2 原本有 k 枚 A，
+ * 翻完变成 X−k；盒 1 剩下的正好也是 X−k。所以需要一个「翻面」操作。
+ *
+ * 交互（用户定的手感）：
+ *   点盒子里的硬币 → 它先升到两盒中间的「举起区」（可以审视，但盖着贴图，看不出正反）；
+ *   从举起的那枚往某个盒子方向拖 → 松手，它自己飞进那个盒子（拖动只是"手势"，不是拖着硬币走）；
+ *   点举起的那枚 / 按 F → 翻面。
+ *   确认提交 → 揭晓所有硬币，结算两盒的 A 面数量。
+ *
+ * 依赖：core/stage.js（canvas/ctx/W/H）、core/ui.js（hud/showToast）、core/util.js（clamp）。
+ */
+
+
+
+
+const N_COINS = 10;      // 一局固定 10 枚（谜题本身的前提）
+const R = 13;            // 盒子里硬币的半径（CSS px）
+const AIR_R = 24;        // 举到空中时的半径（放大，便于审视）
+const STEP = R * 2 + 10; // 盒内网格的间距
+const FLIP_T = 0.34;     // 单枚翻面时长（秒）
+
+const COL = {
+  box: "rgba(120,150,210,0.30)",
+  boxHot: "rgba(120,220,255,0.9)",
+  ink: "#e7ebf5",
+  dim: "#8b94a8",
+  // 套壳（盖着时看到的"伪装"）也有两面，翻面会换：冷蓝斜纹 ↔ 暗酒红同心圆。
+  // 两面都只是"看不出正反"的壳，和真正的 A/B 面没有任何对应关系（mask 与 a 独立演化）。
+  mask0: ["#3b4459", "#232a3c"],
+  mask1: ["#4a2731", "#2a161d"],
+  coverEdge: "rgba(220,232,255,0.18)",
+  a: ["#f7d083", "#d9a13f"],   // A 面：暖金
+  b: ["#b3c5de", "#6c7f9e"],   // B 面：冷银
+};
+
+/** 圆角矩形路径（不用 ctx.roundRect，少一个版本依赖）。 */
+function rrect(x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+/* ============================ 第一局：硬币谜题 ============================ */
+
+const Coins = {
+  id: "coins",
+  label: "硬币谜题",
+  hint: "点硬币举起 · 拖向盒子入盒 · 点空中的硬币或 F 翻面 · 盒子底部 ⟲ 整盒翻面 · Enter 确认",
+
+  coins: [],
+  x: 4,              // 本局 A 面的数量（公开信息）
+  faces: [],         // 本局的 A/B 分布：重置/重试都按它复原
+  air: null,         // 举在空中的那枚
+  drag: null,        // { x, y, fromAir, moved, c }
+  hover: -1,         // 拖拽时悬停在哪一盒（用于高亮）
+  settled: null,     // { a1, a2, ok }
+  reveal: 0,         // 0 = 全盖着，1 = 全翻开
+  time: 0,
+  layout: null,
+
+  /* ---------- 布局与摆位 ---------- */
+
+  resize() {
+    this.build();
+  },
+
+  build() {
+    const margin = clamp(W * 0.06, 24, 90);
+    const gap = clamp(W * 0.05, 40, 96);
+    const boxW = clamp((W - margin * 2 - gap) / 2, 180, 340);
+    const boxH = clamp(H * 0.42, 170, 300);
+    // 顶部留给题面卡（到 y≈72）；举起区在盒子之上，再往下才是盒子
+    const top = clamp(H * 0.56 - boxH / 2, 208, Math.max(208, H - boxH - 26));
+    const left = W / 2 - gap / 2 - boxW;
+
+    this.layout = {
+      boxW, boxH, top,
+      boxes: [0, 1].map((b) => ({ x: left + b * (boxW + gap), y: top, w: boxW, h: boxH })),
+      air: { x: W / 2, y: Math.max(120, top - 92) },
+    };
+    this.seat();
+  },
+
+  /** 重新算每枚硬币的目标点：盒内按网格排，空中的去举起区。位置只是"目标"，靠缓动追过去。 */
+  seat() {
+    const L = this.layout;
+    if (!L) return;
+    for (const b of [0, 1]) {
+      const box = L.boxes[b];
+      const list = this.coins.filter((c) => c.box === b);
+      const cols = Math.max(1, Math.min(5, Math.floor((box.w - 44) / STEP)));
+      const rows = Math.max(1, Math.ceil(list.length / cols));
+      const top = box.y + 34;
+      const bottom = box.y + box.h - 46;        // 给底部的「整盒翻面」按钮留位置
+      const gx = box.x + box.w / 2 - ((cols - 1) * STEP) / 2;
+      const gy = (top + bottom) / 2 - ((rows - 1) * STEP) / 2;
+      list.forEach((c, i) => {
+        c.tx = gx + (i % cols) * STEP;
+        c.ty = gy + Math.floor(i / cols) * STEP;
+      });
+    }
+    if (this.air) {
+      this.air.tx = L.air.x;
+      this.air.ty = L.air.y;
+    }
+  },
+
+  /** 盒子底部的「整盒翻面」按钮矩形。 */
+  pillOf(b) {
+    const box = this.layout.boxes[b];
+    return { x: box.x + box.w / 2 - 44, y: box.y + box.h - 34, w: 88, h: 22 };
+  },
+
+  /* ---------- 一局的生命周期 ---------- */
+
+  /** newRound=true 换新的一局（重新随机 X），false 只把硬币收回盒 1（同一副牌面）。 */
+  reset(newRound) {
+    if (!this.layout) this.build();
+    if (newRound !== false) {
+      this.x = 1 + Math.floor(Math.random() * (N_COINS - 1));   // 1..9：0 和 10 会让谜题变傻
+      const faces = [];
+      for (let i = 0; i < N_COINS; i++) faces.push(i < this.x);
+      for (let i = faces.length - 1; i > 0; i--) {              // 洗牌
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = faces[i]; faces[i] = faces[j]; faces[j] = t;
+      }
+      this.faces = faces;
+    }
+    this.coins = this.faces.map((a) => ({
+      // mask 是"套壳现在露哪一面"，和真正的 a 无关：初始全是 0，每翻一次换一面
+      a, mask: 0, box: 0, x: W / 2, y: H / 2 + 60, tx: 0, ty: 0, flip: null,
+    }));
+    this.air = null;
+    this.drag = null;
+    this.hover = -1;
+    this.settled = null;
+    this.reveal = 0;
+    this.seat();
+    this.syncHud();
+  },
+
+  /** 结算：翻开所有硬币，数两盒的 A 面。必须先把举起的那枚放回盒子。 */
+  confirm() {
+    if (this.settled) { showToast("这一局已经结算过了 · 按 N 换一局"); return; }
+    if (this.air) { showToast("先把举起的那枚放回某个盒子"); return; }
+    let a1 = 0, a2 = 0;
+    for (const c of this.coins) {
+      if (c.box === 0 && c.a) a1++;
+      else if (c.box === 1 && c.a) a2++;
+    }
+    const ok = a1 === a2 && this.coins.some((c) => c.box === 1);
+    this.settled = { a1, a2, ok };
+    this.reveal = 0;
+    this.syncHud();
+    showToast(ok
+      ? "成功：两边各 " + a1 + " 枚 A 面"
+      : "失败：盒1 " + a1 + " 枚 A、盒2 " + a2 + " 枚 A（差 " + Math.abs(a1 - a2) + " 枚）");
+  },
+
+  /** 「提示」按钮：直接讲标准解法（名字不能叫 hint，否则会盖掉上面那个 hint 字符串）。 */
+  showHint() {
+    showToast("解法：取 " + this.x + " 枚放进盒 2，再把盒 2 整盒翻面 —— 盒 2 的 A 变成 X−k，"
+      + "正好等于盒 1 剩下的 X−k 枚");
+  },
+
+  /* ---------- 操作 ---------- */
+
+  boxAt(x, y) {
+    const L = this.layout;
+    if (!L) return -1;
+    for (let b = 0; b < 2; b++) {
+      const box = L.boxes[b];
+      if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return b;
+    }
+    return -1;
+  },
+
+  coinAt(x, y) {
+    if (this.air) {
+      const d = Math.hypot(x - this.air.x, y - this.air.y);
+      if (d <= AIR_R + 8) return this.air;
+    }
+    for (const c of this.coins) {
+      if (c.box < 0) continue;
+      if (Math.hypot(x - c.x, y - c.y) <= R + 6) return c;
+    }
+    return null;
+  },
+
+  pillAt(x, y) {
+    if (!this.layout) return -1;
+    for (let b = 0; b < 2; b++) {
+      const p = this.pillOf(b);
+      if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return b;
+    }
+    return -1;
+  },
+
+  down(x, y) {
+    if (this.settled) return;
+    const pill = this.pillAt(x, y);
+    if (pill >= 0) { this.flipBox(pill); return; }
+
+    const c = this.coinAt(x, y);
+    if (!c) return;
+    const fromAir = this.air === c;      // 点的是空中那一枚 → 这一次手势只可能是"拖进盒子"或"点一下翻面"
+    if (!fromAir) {
+      // 点盒子里的一枚 → 先举到空中（已经在空中的那枚放回它自己的盒）
+      if (this.air) this.backToBox(this.air);
+      c.from = c.box;
+      c.box = -1;
+      this.air = c;
+      this.seat();
+    }
+    this.drag = { x, y, fromAir, moved: false, c };
+  },
+
+  move(x, y) {
+    this.hover = this.boxAt(x, y);
+    if (!this.drag) return;
+    if (Math.hypot(x - this.drag.x, y - this.drag.y) > 8) this.drag.moved = true;
+  },
+
+  up(x, y) {
+    const d = this.drag;
+    this.drag = null;
+    this.hover = -1;
+    if (!d) return;
+    // 只是"点了一下"（没拖动）：硬币留在空中；点的是空中那枚就翻面
+    if (!d.moved) {
+      if (d.fromAir) this.flipCoin(d.c);
+      return;
+    }
+    const over = this.boxAt(x, y);
+    if (over >= 0) this.intoBox(d.c, over);
+  },
+
+  cancelDrag(putBack) {
+    this.drag = null;
+    this.hover = -1;
+    if (putBack && this.air) this.backToBox(this.air);
+  },
+
+  intoBox(c, b) {
+    c.box = b;
+    c.from = b;
+    if (this.air === c) this.air = null;
+    this.seat();
+    this.syncHud();
+  },
+
+  backToBox(c) {
+    c.box = c.from === undefined ? 0 : c.from;
+    if (this.air === c) this.air = null;
+    this.seat();
+    this.syncHud();
+  },
+
+  flipCoin(c) {
+    if (!c || c.flip) return;
+    c.flip = { from: c.a, t: 0 };
+    c.a = !c.a;
+    c.mask = 1 - c.mask;        // 套壳也翻一面：这是玩家唯一能看见的"翻过了"的证据
+    if (this.air === c) showToast("翻了一枚 · 套壳换了面，正反还是看不出来");
+  },
+
+  flipHeld() {
+    if (this.settled) return;
+    if (this.air) this.flipCoin(this.air);
+    else showToast("先点一枚硬币举起来，再翻面");
+  },
+
+  /** 整盒翻面：错开 35ms 依次翻，看起来像一串骨牌。 */
+  flipBox(b) {
+    if (this.settled) return;
+    let n = 0;
+    for (const c of this.coins) {
+      if (c.box !== b || c.flip) continue;
+      c.flip = { from: c.a, t: -n * 0.035 };
+      c.a = !c.a;
+      c.mask = 1 - c.mask;
+      n++;
+    }
+    showToast(n ? "盒 " + (b + 1) + " 整盒翻面（" + n + " 枚）" : "盒 " + (b + 1) + " 是空的");
+  },
+
+  /**
+   * HUD 只说状态，不放数字：数量都在画布右上角的状态条里「一卡一个数」，
+   * 挤在一行里（盒1 2 枚 / 盒2 8 枚）玩家会看错。
+   */
+  syncHud() {
+    let s;
+    if (this.settled) {
+      s = this.settled.ok
+        ? "已结算 · 两边各 " + this.settled.a1 + " 枚 A"
+        : "已结算 · 差 " + Math.abs(this.settled.a1 - this.settled.a2) + " 枚";
+    } else {
+      s = "硬币谜题 · 未结算" + (this.air ? " · 手上 1 枚" : "");
+    }
+    hud(s);
+  },
+
+  /* ---------- 每帧 ---------- */
+
+  step(dt) {
+    this.time += dt;
+    const k = Math.min(1, dt * 12);
+    for (const c of this.coins) {
+      c.x += (c.tx - c.x) * k;
+      c.y += (c.ty - c.y) * k;
+      if (c.flip) {
+        c.flip.t += dt;
+        if (c.flip.t > FLIP_T + 0.08) c.flip = null;
+      }
+    }
+    if (this.settled && this.reveal < 1) this.reveal = Math.min(1, this.reveal + dt * 2.4);
+  },
+
+  draw() {
+    const L = this.layout;
+    if (!L) return;
+    ctx.fillStyle = "#080a10";
+    ctx.fillRect(0, 0, W, H);
+
+    this.drawCaption();
+    for (let b = 0; b < 2; b++) this.drawBox(b);
+    this.drawAirSlot();
+
+    for (const c of this.coins) if (c.box >= 0) this.drawCoin(c.x, c.y, R, c, false);
+    if (this.air) this.drawCoin(this.air.x, this.air.y, AIR_R, this.air, true);
+
+    if (this.settled) this.drawResult();
+  },
+
+  /**
+   * 题面卡：居中放在画布顶部，**绝不能压到左下角的 HUD**（DOM 元素，top:12 left:15）。
+   * 卡片的 x 至少从 210 起，宽度也按这个下限收缩，字体放不下时逐级缩小。
+   * 卡上的两个数字分在两行：第一行"10 枚"，第二行"A 面 5 枚"，不和别的数字挤在一起。
+   */
+  drawCaption() {
+    const l1 = "把 " + N_COINS + " 枚硬币分成两堆，让两边的 A 面一样多";
+    const l2 = "A 面一共 " + this.x + " 枚 · 套壳盖着看不出正反，翻一次换一面";
+    const maxW = Math.max(260, W - 234);          // 左边给 HUD 留 210，右边留 24
+    let s1 = 15, s2 = 11, w1 = 0, w2 = 0;
+    for (let i = 0; i < 4; i++) {
+      ctx.font = "600 " + s1 + "px system-ui, 'Microsoft YaHei', sans-serif";
+      w1 = ctx.measureText(l1).width;
+      ctx.font = s2 + "px system-ui, 'Microsoft YaHei', sans-serif";
+      w2 = ctx.measureText(l2).width;
+      if (Math.max(w1, w2) + 52 <= maxW) break;
+      s1 -= 1; s2 -= 1;
+    }
+    const w = Math.min(maxW, Math.max(w1, w2) + 52);
+    const h = 62;
+    const x = Math.max(210, W / 2 - w / 2);
+    const y = 10;
+    this.cardRect = { x, y, w, h };
+
+    rrect(x, y, w, h, 14);
+    ctx.fillStyle = "rgba(16,22,36,0.72)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(120,150,210,0.26)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "600 " + s1 + "px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = "rgba(226,234,248,0.94)";
+    ctx.fillText(l1, x + w / 2, y + 27);
+    ctx.font = s2 + "px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = "rgba(150,170,205,0.8)";
+    ctx.fillText(l2, x + w / 2, y + 47);
+  },
+
+  count(b) {
+    let n = 0;
+    for (const c of this.coins) if (c.box === b) n++;
+    return n;
+  },
+
+  drawBox(b) {
+    const L = this.layout;
+    const box = L.boxes[b];
+    const hot = this.hover === b && this.drag;
+
+    ctx.save();
+    rrect(box.x, box.y, box.w, box.h, 18);
+    ctx.fillStyle = hot ? "rgba(90,200,255,0.09)" : "rgba(255,255,255,0.022)";
+    ctx.fill();
+    ctx.lineWidth = hot ? 2.2 : 1.4;
+    ctx.strokeStyle = hot ? COL.boxHot : COL.box;
+    ctx.stroke();
+    ctx.restore();
+
+    const n = this.count(b);
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "12px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillStyle = COL.dim;
+    ctx.fillText("盒 " + (b + 1), box.x + 16, box.y + 24);
+    // 数量放在盒子自己的右上角（离左边的"盒 1"半个盒子远，不会看混）；
+    // 结算后再补一句"A × k"，并且用金色把它单独画出来
+    ctx.textAlign = "right";
+    let right = box.x + box.w - 16;
+    if (this.settled) {
+      let a = 0;
+      for (const c of this.coins) if (c.box === b && c.a) a++;
+      const tail = "A × " + a;
+      ctx.fillStyle = a > 0 ? COL.a[0] : COL.dim;
+      ctx.fillText(tail, right, box.y + 24);
+      right -= ctx.measureText(tail).width + 14;
+      ctx.fillStyle = COL.dim;
+    }
+    ctx.fillText(n + " 枚", right, box.y + 24);
+
+    // 整盒翻面
+    const p = this.pillOf(b);
+    const hotPill = !this.settled && n > 0;
+    rrect(p.x, p.y, p.w, p.h, 11);
+    ctx.fillStyle = hotPill ? "rgba(150,205,255,0.10)" : "rgba(255,255,255,0.03)";
+    ctx.fill();
+    ctx.strokeStyle = hotPill ? "rgba(150,205,255,0.55)" : "rgba(140,160,200,0.25)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = hotPill ? "rgba(200,225,255,0.95)" : "rgba(150,165,195,0.45)";
+    ctx.textAlign = "center";
+    ctx.font = "11px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillText("⟲ 整盒翻面", p.x + p.w / 2, p.y + 15);
+  },
+
+  /** 两盒中间的举起区：空着时是虚线圈 + 提示，有硬币时由 drawCoin 画高亮环。 */
+  drawAirSlot() {
+    const L = this.layout;
+    const a = L.air;
+    ctx.save();
+    ctx.setLineDash([5, 6]);
+    ctx.lineDashOffset = -this.time * 14;
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, AIR_R + 10, 0, Math.PI * 2);
+    ctx.strokeStyle = this.air ? "rgba(120,220,255,0.35)" : "rgba(120,140,180,0.22)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "11px system-ui, 'Microsoft YaHei', sans-serif";
+    if (!this.air) {
+      ctx.fillStyle = "rgba(130,150,190,0.55)";
+      ctx.fillText("点一枚硬币举到这里", a.x, a.y + AIR_R + 30);
+    } else if (!this.settled) {
+      ctx.fillStyle = "rgba(150,205,255,0.8)";
+      ctx.fillText("拖向盒子 · 点一下 / F 翻面 · Esc 放回", a.x, a.y + AIR_R + 30);
+    }
+  },
+
+  /**
+   * 一枚硬币。盖着时看到的是「套壳」，套壳自己也有两面（冷蓝斜纹 / 暗酒红同心圆），
+   * 翻面会换 —— 这是玩家唯一能确认"这枚翻过了"的视觉反馈，但仍然看不出真正的 A/B 面。
+   * 翻面用 scaleX 压扁模拟，过 0.5 之后换另一面；结算时整局一起淡出套壳。
+   */
+  drawCoin(x, y, r, c, inAir) {
+    const u = c.flip ? clamp(c.flip.t / FLIP_T, 0, 1) : 1;
+    const sx = c.flip && u < 1 ? Math.max(0.08, Math.abs(Math.cos(Math.PI * u))) : 1;
+    const back = !!(c.flip && u < 0.5);            // 还在"翻过去"的前半段：显示旧的一面
+    const faceA = back ? c.flip.from : c.a;
+    const mask = back ? 1 - c.mask : c.mask;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (inAir) ctx.translate(0, Math.sin(this.time * 3.2) * 2.5);
+    ctx.scale(sx, 1);
+
+    ctx.beginPath();
+    ctx.arc(0, r * 0.18, r * 0.96, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.34)";
+    ctx.fill();
+
+    if (this.reveal < 1) {
+      ctx.globalAlpha = 1 - this.reveal;
+      this.drawCover(r, mask);
+      ctx.globalAlpha = 1;
+    }
+    if (this.reveal > 0) {
+      ctx.globalAlpha = this.reveal;
+      this.drawFace(r, faceA);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  },
+
+  /**
+   * 套壳的一「面」。mask=0 冷蓝 + 斜纹，mask=1 暗酒红 + 同心圆 ——
+   * 两面都只表示"盖着"，图案和真正的 A/B 没有对应关系（否则玩家记住图案就能读心）。
+   */
+  drawCover(r, mask) {
+    const pal = mask ? COL.mask1 : COL.mask0;
+    const g = ctx.createRadialGradient(-r * 0.32, -r * 0.36, r * 0.15, 0, 0, r);
+    g.addColorStop(0, pal[0]);
+    g.addColorStop(1, pal[1]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 0.8, 0, Math.PI * 2);
+    ctx.clip();
+    if (mask) {
+      // 同心圆
+      ctx.strokeStyle = "rgba(255,215,230,0.16)";
+      ctx.lineWidth = 1.5;
+      for (let i = 1; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.2 + i * 0.22), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      // 斜纹
+      ctx.strokeStyle = "rgba(220,232,255,0.10)";
+      ctx.lineWidth = 2;
+      for (let i = -r * 2; i < r * 2; i += 5) {
+        ctx.beginPath();
+        ctx.moveTo(i, -r);
+        ctx.lineTo(i + r * 2, r);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 0.7, 0, Math.PI * 2);
+    ctx.strokeStyle = COL.coverEdge;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10,14,24,0.5)";
+    ctx.fill();
+    ctx.fillStyle = "rgba(205,220,248,0.75)";
+    ctx.font = "bold " + Math.round(r * 0.8) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("?", 0, r * 0.05);
+  },
+
+  drawFace(r, a) {
+    const pal = a ? COL.a : COL.b;
+    const g = ctx.createRadialGradient(-r * 0.32, -r * 0.36, r * 0.15, 0, 0, r);
+    g.addColorStop(0, pal[0]);
+    g.addColorStop(1, pal[1]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(12,16,26,0.32)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(14,18,28,0.85)";
+    ctx.font = "bold " + Math.round(r * 0.95) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(a ? "A" : "B", 0, r * 0.06);
+  },
+
+  drawResult() {
+    const s = this.settled;
+    const L = this.layout;
+    const w = Math.min(520, W - 40);
+    const h = 96;
+    const x = W / 2 - w / 2;
+    const y = Math.min(H - h - 12, L.boxes[0].y + L.boxes[0].h + 26);
+
+    ctx.save();
+    ctx.globalAlpha = this.reveal;
+    rrect(x, y, w, h, 16);
+    ctx.fillStyle = "rgba(16,22,36,0.92)";
+    ctx.fill();
+    ctx.strokeStyle = s.ok ? "rgba(110,230,170,0.5)" : "rgba(240,160,110,0.42)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "bold 18px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = s.ok ? "#7ff0b4" : "#f3b487";
+    ctx.fillText(s.ok ? "成功" : "失败 · 差 " + Math.abs(s.a1 - s.a2) + " 枚", W / 2, y + 40);
+    ctx.font = "12px system-ui, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = COL.dim;
+    ctx.fillText(s.ok
+      ? "两边各 " + s.a1 + " 枚 A 面 · N 再来一局 / R 重试本局"
+      : "每盒标题右侧是它的 A 数（A × k）· N 换一局 / R 重试本局", W / 2, y + 66);
+    ctx.restore();
+  },
+};
+
+/* ================================ 玩具壳 ================================ */
+
+/** 以后加新游戏就 push 一项：只要实现 reset/step/draw/down/move/up/confirm/syncHud/resize。 */
+const GAMES = [Coins];
+
+const Puzzle = {
+  id: "puzzle",
+  label: "益智",
+  hint: Coins.hint,
+  game: GAMES[0],
+
+  // 「新一局 / 重试本局」的两步确认：第一次点只"上膛"（4 秒内有效），再点一次才真的执行。
+  // 误点一下不会把刚摆好的硬币清掉；没动过的局面、以及已结算的局面照旧一键换。
+  armAt: 0,
+  armKind: "",       // "fresh" 新一局 / "retry" 重试本局
+  ARM_MS: 4000,
+
+  controls: `
+    <select id="pzGame" title="换游戏（以后会有更多）">
+      <option value="coins">硬币谜题</option>
+    </select>
+    <span class="sep"></span>
+    <button class="btn primary" id="pzConfirm" title="翻开所有硬币并结算（Enter）">确认提交</button>
+    <button class="btn" id="pzRetry" title="同一副牌面再来一次：硬币全部收回盒 1（R）">重试本局</button>
+    <button class="btn" id="pzNew" title="换一局新的：重新随机 A 面的数量（N）；摆过之后要连点两次">新一局 N</button>
+    <button class="btn" id="pzHint" title="这题的标准解法">提示</button>
+  `,
+
+  mount(panel, signal) {
+    const q = (s) => panel.querySelector(s);
+    this.ui = {
+      game: q("#pzGame"),
+      confirm: q("#pzConfirm"),
+      retry: q("#pzRetry"),
+      fresh: q("#pzNew"),
+      hint: q("#pzHint"),
+    };
+    this.armAt = 0;
+    this.armKind = "";
+    this._panelSig = "";
+    this.ui.fresh.addEventListener("click", () => this.requestReset(true), { signal });
+    this.ui.retry.addEventListener("click", () => this.requestReset(false), { signal });
+    this.ui.confirm.addEventListener("click", () => this.game.confirm(), { signal });
+    this.ui.hint.addEventListener("click", () => this.game.showHint(), { signal });
+    this.ui.game.addEventListener("change", () => {
+      const g = GAMES.find((x) => x.id === this.ui.game.value) || GAMES[0];
+      if (g === this.game) return;
+      this.game = g;
+      this.hint = g.hint;
+      g.resize();
+      g.reset(false);
+      this.armAt = 0;
+      this.armKind = "";
+      this._panelSig = "";
+      this.syncPanel();
+    }, { signal });
+    this.syncPanel();
+  },
+
+  /** 撤销"上膛"：一碰棋子就作废 —— 那是对"刚才那个局面"的确认，局面变了就得重新确认。 */
+  clearArm() {
+    if (!this.armAt) return;
+    this.armAt = 0;
+    this.armKind = "";
+    this.syncPanel();
+  },
+
+  /** 这一局被玩家动过没有。动过，「新一局 / 重试本局」就不能一键生效；结算后没什么可丢的，算没动过。 */
+  hasProgress() {
+    const g = this.game;
+    if (g.settled) return false;
+    if (g.air) return true;                                    // 手里还举着一枚
+    return g.coins.some((c) => c.box !== 0 || c.mask !== 0);   // 搬过、或者翻过
+  },
+
+  /** 换局 / 重试：有进度时先上膛，4 秒内再点一次才执行（按钮和 N / R 键走同一条路）。 */
+  requestReset(newRound) {
+    const now = performance.now();
+    const kind = newRound ? "fresh" : "retry";
+    const armed = this.armAt > now ? this.armKind : "";
+    if (!this.hasProgress() || armed === kind) {
+      this.armAt = 0;
+      this.armKind = "";
+      this.game.reset(newRound);
+      this.syncPanel();
+      return;
+    }
+    this.armAt = now + this.ARM_MS;
+    this.armKind = kind;
+    this.syncPanel();
+    showToast(kind === "fresh"
+      ? "新一局会清掉刚摆好的硬币 · 4 秒内再点一次「确定要新一局？」"
+      : "重试会清掉刚摆好的硬币 · 4 秒内再点一次「确定重试？」");
+  },
+
+  /**
+   * 面板的主次关系跟着局面走（每帧调，靠签名去重，别每帧写 DOM）：
+   * 进行中 →「确认提交」是唯一的主按钮，两个会清场的按钮都安静；
+   * 结算后 →「确认提交」禁用，轮到「再来一局」当主按钮（那时已经没什么可丢的）。
+   */
+  syncPanel() {
+    const ui = this.ui;
+    if (!ui) return;
+    const settled = !!this.game.settled;
+    // 结算之后没什么可保护的了：上膛状态直接作废，免得「新一局」在半路亮着琥珀色
+    if (settled) {
+      this.armAt = 0;
+      this.armKind = "";
+    }
+    const armed = this.armAt > performance.now() ? this.armKind : "";
+    const sig = settled + "|" + armed;
+    if (sig === this._panelSig) return;
+    this._panelSig = sig;
+
+    ui.confirm.disabled = settled;
+    ui.confirm.classList.toggle("primary", !settled);
+    ui.confirm.textContent = settled ? "已结算" : "确认提交";
+
+    ui.fresh.classList.toggle("primary", settled && armed !== "fresh");
+    ui.fresh.classList.toggle("warn", armed === "fresh");
+    ui.fresh.textContent = armed === "fresh" ? "确定要新一局？" : (settled ? "再来一局 N" : "新一局 N");
+
+    ui.retry.classList.toggle("warn", armed === "retry");
+    ui.retry.textContent = armed === "retry" ? "确定重试？" : "重试本局";
+  },
+
+  enter(signal) {
+    const at = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    this.game.resize();
+    if (!this.game.coins.length) this.game.reset(true);
+    this.armAt = 0;
+    this.armKind = "";
+    this._panelSig = "";
+    this.game.syncHud();
+    this.syncPanel();
+    // 第一次进来给一句"要干什么"（页脚只有操作，没有目标）
+    if (!this._greeted) {
+      this._greeted = true;
+      showToast("目标：两边的 A 面一样多 · 点一枚硬币举起来");
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) return;
+      this.clearArm();   // 动了棋子，上一次的"确定要换局？"就不再算数
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      const p = at(e);
+      this.game.down(p[0], p[1]);
+    }, { signal });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = at(e);
+      this.game.move(p[0], p[1]);
+    }, { signal });
+    canvas.addEventListener("pointerup", (e) => {
+      const p = at(e);
+      this.game.up(p[0], p[1]);
+    }, { signal });
+    canvas.addEventListener("pointercancel", () => this.game.cancelDrag(false), { signal });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.game.confirm();
+        this.syncPanel();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      // N / R 和面板按钮走同一条路：摆过之后要按两次，防止手滑把棋子清掉
+      if (k === "n") this.requestReset(true);
+      else if (k === "r") this.requestReset(false);
+      else if (k === "f") {
+        this.clearArm();
+        this.game.flipHeld();
+      }
+      else if (e.key === "Escape") {
+        this.clearArm();
+        this.game.cancelDrag(true);
+      }
+    }, { signal });
+  },
+
+  exit() {
+    this.game.drag = null;
+    this.game.hover = -1;
+  },
+
+  resize() {
+    this.game.resize();
+  },
+
+  frame(dt) {
+    this.game.step(dt);
+    this.game.draw();
+    this.syncPanel();   // 结算 / 上膛超时 / 重置都会改按钮主次，这里统一刷（内部按签名去重）
+  },
+};
+
+/**
  * 调度器：注册玩具、渲染标签页、切换场景、驱动主循环。
  *
  * 每个玩具就是一个普通对象（见 toys/*.js），约定如下：
@@ -4236,8 +5736,9 @@ const Synth = {
 
 
 
+
 /** 加新玩具只需要在这里 push 一项。 */
-const TOYS = [Particles, Life, Synth];
+const TOYS = [Particles, Life, Synth, Puzzle];
 
 const tabs = new Map();
 let current = null;
