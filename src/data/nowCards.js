@@ -6,21 +6,21 @@
  */
 export const nowCards = [
   {
-    id: 'reboot-2026',
-    date: '2026-08-01',
+    id: 'llm-training-2026',
+    date: '2026-12-14',
     label: 'CURRENT FOCUS',
-    title: '重新安排技术、生活与好奇心的优先级。',
-    description: '从工作模式抽离一个月后，开始重新整理自己的节奏。',
-    focus: 'Vue / Nuxt / TypeScript',
+    title: 'SFT 数据、QAT 实验和评测闭环。',
+    description: '从数据配比、对话模板到量化感知训练，记录能复现的流程和踩过的坑。',
+    focus: 'SFT / QAT / Evaluation',
     accent: '#9de5aa'
   },
   {
-    id: 'vue-revisit',
-    date: '2026-07-01',
-    label: 'LEARNING',
-    title: '重新梳理 Vue 生态。',
-    description: '从 Vue 3、Pinia 和 Nuxt 开始恢复手感。',
-    focus: 'Composition API / State',
+    id: 'frontend-to-llm',
+    date: '2026-12-01',
+    label: 'BACKGROUND',
+    title: '从 Vue 前端，转向大模型训练。',
+    description: '前端经验留下来做训练工具、实验看板和结果可视化。',
+    focus: 'Frontend → LLM',
     accent: '#8fb7ff'
   }
 ]

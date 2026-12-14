@@ -22,6 +22,38 @@ export const resources = [
     detailLabel: '查看玩具档案'
   },
   {
+    id: 'sft-notes',
+    title: 'SFT 训练笔记',
+    type: '训练',
+    note: '数据配比、对话模板、loss mask、训练与评测。',
+    tags: ['SFT', '训练'],
+    color: '#9de5aa'
+  },
+  {
+    id: 'qat-notes',
+    title: 'QAT 实验记录',
+    type: '训练',
+    note: '伪量化、校准、精度 / 显存 / 吞吐的权衡。',
+    tags: ['QAT', '量化'],
+    color: '#8fb7ff'
+  },
+  {
+    id: 'eval-badcase',
+    title: '评测与 badcase',
+    type: '训练',
+    note: '回归集、自动评测和失败案例分析。',
+    tags: ['Eval', '分析'],
+    color: '#f5b66f'
+  },
+  {
+    id: 'data-pipeline',
+    title: '数据管线',
+    type: '训练',
+    note: '清洗、去重、配比、合成数据与版本管理。',
+    tags: ['Data', '管线'],
+    color: '#bca6f4'
+  },
+  {
     title: 'Vue 3 Composition API',
     type: '技术',
     note: '重新梳理状态、组合式函数和组件边界。',

@@ -5,23 +5,25 @@
         ><span class="brand-mark">/</span> personal.space</a
       >
       <nav aria-label="页面导航">
-        <a href="#about">关于</a><a href="#stack">技术</a><a href="#archive">收藏</a>
+        <a href="#about">关于</a><a href="#training">训练</a><a href="#stack">技术</a
+        ><a href="#archive">收藏</a>
       </nav>
       <button class="icon-button" title="切换显示模式" aria-label="切换显示模式">☼</button>
     </header>
 
     <section id="top" class="intro section-grid">
       <div class="intro-copy">
-        <p class="eyebrow"><span class="status-dot"></span> AVAILABLE FOR THE NEXT BUILD</p>
-        <h1>暂时离线，<br /><em>正在重新加载。</em></h1>
+        <p class="eyebrow"><span class="status-dot"></span> CURRENTLY TRAINING / LLM</p>
+        <h1>暂时离线，<br /><em>正在训练。</em></h1>
         <p class="lead">
-          一个前端开发者的个人空间。记录值得投入的技术、让我着迷的游戏，以及以后想认真分享出去的东西。
+          以前写 Vue / Nuxt 前端，现在主要做大模型训练。这里记录
+          SFT、QAT、数据与评测的实践，也收着一些还没丢掉的小玩具。
         </p>
         <div class="intro-actions">
-          <a class="primary-button hover-lift" href="#archive"
-            >浏览我的收藏 <span class="button-arrow" aria-hidden="true">↓</span></a
+          <a class="primary-button hover-lift" href="#training"
+            >看看训练 <span class="button-arrow" aria-hidden="true">↓</span></a
           >
-          <a class="text-link" href="#about">认识一下 <span>→</span></a>
+          <a class="text-link" href="#archive">浏览收藏 <span>→</span></a>
         </div>
       </div>
       <aside class="now-card" aria-label="目前状态">
@@ -32,40 +34,36 @@
     <section id="about" class="about section-grid">
       <div class="about-meta">
         <p class="section-number">01 / ABOUT</p>
-        <!-- 个人主页链接集中放在分区左侧，后续替换为真实地址。 -->
+        <!-- 个人主页链接集中放在分区左侧；CSDN / Email 占位先移除，等真实地址再补。 -->
         <div class="about-links" aria-label="相关链接">
-          <a href="https://github.com/" target="_blank" rel="noreferrer">
+          <a href="https://github.com/YICUIN" target="_blank" rel="noreferrer">
             <span>GitHub</span><span aria-hidden="true">↗</span>
-          </a>
-          <a href="https://blog.csdn.net/" target="_blank" rel="noreferrer">
-            <span>CSDN</span><span aria-hidden="true">↗</span>
-          </a>
-          <a href="mailto:hello@example.com">
-            <span>Email</span><span aria-hidden="true">↗</span>
           </a>
         </div>
       </div>
       <div class="about-content">
-        <h2>做前端，也在认真地<br />体验屏幕另一边的世界。</h2>
+        <h2>做前端，也训练模型。</h2>
         <div class="about-text">
           <p>
-            熟悉 Vue
-            生态，也喜欢把复杂的信息整理成自然、好用的界面。现在正借这个小站，把零散的兴趣与积累慢慢收回来。
+            熟悉 Vue 生态，也习惯把复杂信息整理成可用的工具。现在主要做大模型训练，关注 SFT
+            数据构建、训练与评测、QAT 量化感知训练。
           </p>
-          <p>这里不是简历的复写，而是一个持续生长的个人档案。</p>
+          <p>前端经历没有浪费，正好拿来做训练工具、实验看板和结果可视化。</p>
         </div>
       </div>
     </section>
+
+    <TrainingSection :items="trainingItems" />
 
     <ToolboxSection :items="stackItems" />
 
     <section id="archive" class="archive-section">
       <div class="archive-head">
         <div>
-          <p class="section-number">03 / ARCHIVE</p>
+          <p class="section-number">04 / ARCHIVE</p>
           <h2>随手收进来的东西</h2>
         </div>
-        <p>技术、游戏、玩具和未来会扩展的更多分区。</p>
+        <p>训练笔记、前端旧档、游戏和小玩具。</p>
       </div>
       <div class="filter-row" role="tablist" aria-label="资源分类">
         <button
@@ -133,14 +131,16 @@ import { RouterLink } from 'vue-router'
 import { useSpaceStore } from '../stores/space'
 import { resources } from '../data/resources'
 import { stackItems } from '../data/stackItems'
+import { trainingItems } from '../data/trainingItems'
 import { nowCards } from '../data/nowCards'
 import NowCard from '../components/NowCard.vue'
 import ScrollToTop from '../components/ScrollToTop.vue'
 import ToolboxSection from '../components/ToolboxSection.vue'
+import TrainingSection from '../components/TrainingSection.vue'
 
 const store = useSpaceStore()
 const showAll = ref(false)
-const categories = ['全部', '技术', '游戏', '图片', '资源', '玩具']
+const categories = ['全部', '训练', '技术', '游戏', '图片', '资源', '玩具']
 
 // 归档卡片有三种形态：站内详情页、独立页面、纯展示；这里集中决定用哪个标签和哪些属性。
 function isLinkedCard(resource) {

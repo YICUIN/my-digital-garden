@@ -1,9 +1,9 @@
 <template>
   <section id="stack" class="stack-section">
     <div class="section-title">
-      <p class="section-number">02 / STACK</p>
-      <h2>我的工具箱</h2>
-      <p>足够熟悉，仍然在向下挖。</p>
+      <p class="section-number">03 / STACK</p>
+      <h2>工具与旧技术栈</h2>
+      <p>前端、Linux，还有那些还在用的工具。</p>
     </div>
 
     <div class="stack-toolbar">

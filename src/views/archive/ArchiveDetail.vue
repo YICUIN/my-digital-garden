@@ -3,7 +3,7 @@
     <header class="archive-hero">
       <div class="hero-top">
         <RouterLink class="archive-back" :to="{ path: '/', hash: '#archive' }">
-          ← 返回 03 / ARCHIVE
+          ← 返回 04 / ARCHIVE
         </RouterLink>
         <span class="hero-version">BUILD {{ entry.version }}</span>
       </div>
@@ -156,7 +156,7 @@
         <footer class="archive-foot">
           <div>
             <p class="section-number">END / {{ entry.title }}</p>
-            <p>档案会随版本继续补。想找别的收藏，回到 03 / ARCHIVE。</p>
+            <p>档案会随版本继续补。想找别的收藏，回到 04 / ARCHIVE。</p>
           </div>
           <div class="archive-foot-actions">
             <a
